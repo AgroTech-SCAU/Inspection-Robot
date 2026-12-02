@@ -1,0 +1,9 @@
+build/
+install/
+log/
+outputs/
+/.venv/
+scripts/kaede-rei-sim
+__pycache__/
+*.pyc
+MUJOCO_LOG.TXT

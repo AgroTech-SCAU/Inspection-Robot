@@ -1,0 +1,144 @@
+<mujoco model="inspection_room">
+  <compiler angle="radian"/>
+  <statistic center="0.1 0.25 0.5" extent="4.8"/>
+  <visual>
+    <global azimuth="48" elevation="-31" offwidth="960" offheight="640"/>
+    <headlight ambient=".30 .30 .30" diffuse=".27 .26 .24" specular=".05 .05 .05"/>
+    <quality shadowsize="3072"/>
+    <map znear=".005" shadowclip="1.5"/>
+  </visual>
+  <default>
+    <default class="architectural_detail"><geom type="box" contype="0" conaffinity="0" group="2"/></default>
+    <default class="pot_collision"><geom type="cylinder" pos="0 0 .14" size=".15 .14" group="3" rgba="0 0 0 0"/></default>
+    <default class="pot_ceramic"><geom type="mesh" mesh="ceramic_pot" group="2" contype="0" conaffinity="0"/></default>
+    <default class="pot_lip"><geom type="cylinder" pos="0 0 .268" size=".155 .014" group="2" contype="0" conaffinity="0"/></default>
+    <default class="soil_surface"><geom type="cylinder" pos="0 0 .282" size=".144 .001" material="soil" group="2" contype="0" conaffinity="0"/></default>
+  </default>
+  <asset>
+    <texture name="day_sky" type="skybox" builtin="gradient" rgb1=".40 .56 .66" rgb2=".83 .87 .85" width="64" height="384"/>
+    <texture name="tile" type="2d" file="assets/porcelain_tile.png"/>
+    <material name="porcelain" texture="tile" texuniform="true" texrepeat="3.333333 3.333333" specular=".12" shininess=".25"/>
+    <material name="wall" rgba=".76 .78 .73 1" specular=".04"/>
+    <material name="sill" rgba=".30 .37 .34 1" specular=".14"/>
+    <material name="glass" rgba=".72 .84 .85 1" emission=".36" specular=".25"/>
+    <material name="frame" rgba=".22 .31 .30 1" specular=".24"/>
+    <material name="door" rgba=".43 .55 .48 1"/>
+    <material name="pillar_paint" rgba=".63 .69 .65 1" specular=".10"/>
+    <material name="clay" rgba=".68 .32 .19 1" specular=".16"/>
+    <material name="sand" rgba=".68 .54 .34 1" specular=".12"/>
+    <material name="chalk" rgba=".78 .75 .65 1" specular=".18"/>
+    <material name="soil" rgba=".16 .115 .083 1" specular=".01"/>
+    <mesh name="ceramic_pot" vertex="
+            0.09500 0.00000 0.004  0.09176 0.02459 0.004  0.08227 0.04750 0.004  0.06718 0.06718 0.004  0.04750 0.08227 0.004  0.02459 0.09176 0.004  0.00000 0.09500 0.004  -0.02459 0.09176 0.004  -0.04750 0.08227 0.004  -0.06718 0.06718 0.004  -0.08227 0.04750 0.004  -0.09176 0.02459 0.004  -0.09500 0.00000 0.004  -0.09176 -0.02459 0.004  -0.08227 -0.04750 0.004  -0.06718 -0.06718 0.004  -0.04750 -0.08227 0.004  -0.02459 -0.09176 0.004  -0.00000 -0.09500 0.004  0.02459 -0.09176 0.004  0.04750 -0.08227 0.004  0.06718 -0.06718 0.004  0.08227 -0.04750 0.004  0.09176 -0.02459 0.004
+            0.10500 0.00000 0.015  0.10142 0.02718 0.015  0.09093 0.05250 0.015  0.07425 0.07425 0.015  0.05250 0.09093 0.015  0.02718 0.10142 0.015  0.00000 0.10500 0.015  -0.02718 0.10142 0.015  -0.05250 0.09093 0.015  -0.07425 0.07425 0.015  -0.09093 0.05250 0.015  -0.10142 0.02718 0.015  -0.10500 0.00000 0.015  -0.10142 -0.02718 0.015  -0.09093 -0.05250 0.015  -0.07425 -0.07425 0.015  -0.05250 -0.09093 0.015  -0.02718 -0.10142 0.015  -0.00000 -0.10500 0.015  0.02718 -0.10142 0.015  0.05250 -0.09093 0.015  0.07425 -0.07425 0.015  0.09093 -0.05250 0.015  0.10142 -0.02718 0.015
+            0.14600 0.00000 0.24  0.14103 0.03779 0.24  0.12644 0.07300 0.24  0.10324 0.10324 0.24  0.07300 0.12644 0.24  0.03779 0.14103 0.24  0.00000 0.14600 0.24  -0.03779 0.14103 0.24  -0.07300 0.12644 0.24  -0.10324 0.10324 0.24  -0.12644 0.07300 0.24  -0.14103 0.03779 0.24  -0.14600 0.00000 0.24  -0.14103 -0.03779 0.24  -0.12644 -0.07300 0.24  -0.10324 -0.10324 0.24  -0.07300 -0.12644 0.24  -0.03779 -0.14103 0.24  -0.00000 -0.14600 0.24  0.03779 -0.14103 0.24  0.07300 -0.12644 0.24  0.10324 -0.10324 0.24  0.12644 -0.07300 0.24  0.14103 -0.03779 0.24
+            0.15000 0.00000 0.26  0.14489 0.03882 0.26  0.12990 0.07500 0.26  0.10607 0.10607 0.26  0.07500 0.12990 0.26  0.03882 0.14489 0.26  0.00000 0.15000 0.26  -0.03882 0.14489 0.26  -0.07500 0.12990 0.26  -0.10607 0.10607 0.26  -0.12990 0.07500 0.26  -0.14489 0.03882 0.26  -0.15000 0.00000 0.26  -0.14489 -0.03882 0.26  -0.12990 -0.07500 0.26  -0.10607 -0.10607 0.26  -0.07500 -0.12990 0.26  -0.03882 -0.14489 0.26  -0.00000 -0.15000 0.26  0.03882 -0.14489 0.26  0.07500 -0.12990 0.26  0.10607 -0.10607 0.26  0.12990 -0.07500 0.26  0.14489 -0.03882 0.26
+            0.15000 0.00000 0.278  0.14489 0.03882 0.278  0.12990 0.07500 0.278  0.10607 0.10607 0.278  0.07500 0.12990 0.278  0.03882 0.14489 0.278  0.00000 0.15000 0.278  -0.03882 0.14489 0.278  -0.07500 0.12990 0.278  -0.10607 0.10607 0.278  -0.12990 0.07500 0.278  -0.14489 0.03882 0.278  -0.15000 0.00000 0.278  -0.14489 -0.03882 0.278  -0.12990 -0.07500 0.278  -0.10607 -0.10607 0.278  -0.07500 -0.12990 0.278  -0.03882 -0.14489 0.278  -0.00000 -0.15000 0.278  0.03882 -0.14489 0.278  0.07500 -0.12990 0.278  0.10607 -0.10607 0.278  0.12990 -0.07500 0.278  0.14489 -0.03882 0.278"/>
+    <model name="calathea" file="fragments/calathea.xml"/>
+    <model name="anthurium" file="fragments/anthurium.xml"/>
+    <model name="dracaena" file="fragments/dracaena.xml"/>
+    <model name="daisy" file="fragments/daisy.xml"/>
+  </asset>
+  <worldbody>
+    <light name="window_light" pos="-1.4 1.8 6.3" dir=".22 -.25 -1" type="directional"
+           diffuse=".55 .54 .51" specular=".10 .10 .09"/>
+    <light name="aisle_fill" pos="-1 -2.5 3.5" dir=".25 .35 -1" type="directional"
+           ambient=".15 .15 .16" diffuse=".23 .25 .28" specular=".04 .04 .04" castshadow="false"/>
+    <camera name="overview" pos="-3.58 -2.78 3.56" xyaxes=".640 -.768 0  .399 .333 .854" fovy="58"/>
+
+    <!-- 8.4 x 6.0 m inside clear. The tile joints are visual; the wheel surface is flat. -->
+    <geom name="tiled_floor" type="plane" size="4.25 3.05 .05" material="porcelain" friction=".9 .005 .0001"/>
+    <geom name="wall_north" type="box" pos="0 3.05 1.35" size="4.25 .05 1.35" material="wall"/>
+    <geom name="wall_south" type="box" pos="0 -3.05 1.35" size="4.25 .05 1.35" material="wall"/>
+    <geom name="wall_east" type="box" pos="4.25 0 1.35" size=".05 3 1.35" material="wall"/>
+    <geom name="wall_west" type="box" pos="-4.25 0 1.35" size=".05 3 1.35" material="wall"/>
+
+    <!-- Continuous skirting and blind window recesses give distinct room edges. -->
+    <geom class="architectural_detail" pos="0 2.991 .055" size="4.20 .009 .055" material="sill"/>
+    <geom class="architectural_detail" pos="0 -2.991 .055" size="4.20 .009 .055" material="sill"/>
+    <geom class="architectural_detail" pos="4.191 0 .055" size=".009 3 .055" material="sill"/>
+    <geom class="architectural_detail" pos="-4.191 0 .055" size=".009 3 .055" material="sill"/>
+    <frame pos="-3.35 2.961 1.65">
+      <replicate count="5" offset="1.66 0 0">
+        <geom class="architectural_detail" size=".745 .027 .666" material="frame"/>
+        <geom class="architectural_detail" pos="0 -.025 0" size=".721 .012 .641" material="glass"/>
+        <geom class="architectural_detail" pos="0 -.040 0" size=".012 .010 .646" material="frame"/>
+        <geom class="architectural_detail" pos="0 -.032 -.675" size=".768 .042 .015" material="sill"/>
+      </replicate>
+    </frame>
+    <frame pos="4.166 -.97 0">
+      <geom class="architectural_detail" pos="0 0 1.04" size=".025 .50 1.04" material="frame"/>
+      <geom class="architectural_detail" pos="-.018 0 1.023" size=".016 .461 1.005" material="door"/>
+      <geom class="architectural_detail" pos="-.037 0 1.58" size=".01 .26 .32" material="glass"/>
+      <geom class="architectural_detail" pos="-.060 -.31 1.025" size=".031 .069 .013" material="frame"/>
+    </frame>
+
+    <!-- Both column cross-sections are exactly 0.10 x 0.10 m. -->
+    <geom name="pillar_a" type="box" pos="2.65 .36 1.35" size=".05 .05 1.35" material="pillar_paint"/>
+    <geom name="pillar_b" type="box" pos="-1.68 1.68 1.35" size=".05 .05 1.35" material="pillar_paint"/>
+
+    <body name="pot_a1" pos="1.98 0.16 0" euler="0 0 0.5">
+      <geom name="pot_a1_collision" class="pot_collision"/>
+      <geom class="pot_ceramic" material="clay"/>
+      <geom class="pot_lip" material="clay"/>
+      <geom class="soil_surface"/>
+      <frame pos="0 0 .283"><attach model="calathea" body="plant" prefix="a1_"/></frame>
+    </body>
+    <body name="pot_a2" pos="2.19 -0.36 0" euler="0 0 -0.2">
+      <geom name="pot_a2_collision" class="pot_collision"/>
+      <geom class="pot_ceramic" material="chalk"/>
+      <geom class="pot_lip" material="chalk"/>
+      <geom class="soil_surface"/>
+      <frame pos="0 0 .283"><attach model="daisy" body="plant" prefix="a2_"/></frame>
+    </body>
+    <body name="pot_a3" pos="2.28 0.80 0" euler="0 0 2.9">
+      <geom name="pot_a3_collision" class="pot_collision"/>
+      <geom class="pot_ceramic" material="sand"/>
+      <geom class="pot_lip" material="sand"/>
+      <geom class="soil_surface"/>
+      <frame pos="0 0 .283"><attach model="dracaena" body="plant" prefix="a3_"/></frame>
+    </body>
+    <body name="pot_a4" pos="2.83 -0.12 0" euler="0 0 1.7">
+      <geom name="pot_a4_collision" class="pot_collision"/>
+      <geom class="pot_ceramic" material="clay"/>
+      <geom class="pot_lip" material="clay"/>
+      <geom class="soil_surface"/>
+      <frame pos="0 0 .283"><attach model="anthurium" body="plant" prefix="a4_"/></frame>
+    </body>
+    <body name="pot_a5" pos="2.94 0.78 0" euler="0 0 0.85">
+      <geom name="pot_a5_collision" class="pot_collision"/>
+      <geom class="pot_ceramic" material="chalk"/>
+      <geom class="pot_lip" material="chalk"/>
+      <geom class="soil_surface"/>
+      <frame pos="0 0 .283"><attach model="calathea" body="plant" prefix="a5_"/></frame>
+    </body>
+    <body name="pot_b1" pos="-2.27 1.61 0" euler="0 0 1.4">
+      <geom name="pot_b1_collision" class="pot_collision"/>
+      <geom class="pot_ceramic" material="sand"/>
+      <geom class="pot_lip" material="sand"/>
+      <geom class="soil_surface"/>
+      <frame pos="0 0 .283"><attach model="anthurium" body="plant" prefix="b1_"/></frame>
+    </body>
+    <body name="pot_b2" pos="-1.97 2.14 0" euler="0 0 2.0">
+      <geom name="pot_b2_collision" class="pot_collision"/>
+      <geom class="pot_ceramic" material="clay"/>
+      <geom class="pot_lip" material="clay"/>
+      <geom class="soil_surface"/>
+      <frame pos="0 0 .283"><attach model="dracaena" body="plant" prefix="b2_"/></frame>
+    </body>
+    <body name="pot_b3" pos="-1.39 2.15 0" euler="0 0 -0.42">
+      <geom name="pot_b3_collision" class="pot_collision"/>
+      <geom class="pot_ceramic" material="chalk"/>
+      <geom class="pot_lip" material="chalk"/>
+      <geom class="soil_surface"/>
+      <frame pos="0 0 .283"><attach model="daisy" body="plant" prefix="b3_"/></frame>
+    </body>
+    <body name="pot_b4" pos="-1.09 1.53 0" euler="0 0 0.13">
+      <geom name="pot_b4_collision" class="pot_collision"/>
+      <geom class="pot_ceramic" material="clay"/>
+      <geom class="pot_lip" material="clay"/>
+      <geom class="soil_surface"/>
+      <frame pos="0 0 .283"><attach model="calathea" body="plant" prefix="b4_"/></frame>
+    </body>
+  </worldbody>
+</mujoco>

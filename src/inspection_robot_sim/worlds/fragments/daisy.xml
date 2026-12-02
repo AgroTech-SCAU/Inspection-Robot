@@ -1,0 +1,69 @@
+<mujoco model="daisy">
+  <compiler angle="radian"/>
+  <default>
+    <geom group="2" contype="0" conaffinity="0" density="0"/>
+  </default>
+  <asset>
+    <mesh name="blade" vertex="
+        0.0007 -0.0005 0.0003  0.0007 0.0000 0.0006  0.0007 0.0005 0.0003
+        0.0162 -0.0099 0.0080  0.0162 0.0000 0.0143  0.0162 0.0099 0.0080
+        0.0432 -0.0193 0.0180  0.0432 0.0000 0.0323  0.0432 0.0193 0.0180
+        0.0743 -0.0210 0.0199  0.0743 0.0000 0.0367  0.0743 0.0210 0.0199
+        0.1026 -0.0160 0.0116  0.1026 0.0000 0.0232  0.1026 0.0160 0.0116
+        0.1229 -0.0080 0.0012  0.1229 0.0000 0.0059  0.1229 0.0080 0.0012
+        0.1350 -0.0003 -0.0060  0.1350 0.0000 -0.0060  0.1350 0.0003 -0.0060"
+          face="0 3 1  1 3 4  1 4 2  2 4 5  3 6 4  4 6 7  4 7 5  5 7 8  6 9 7  7 9 10  7 10 8  8 10 11  9 12 10  10 12 13  10 13 11  11 13 14  12 15 13  13 15 16  13 16 14  14 16 17  15 18 16  16 18 19  16 19 17  17 19 20"/>
+    <material name="leaf" rgba=".12 .34 .12 1" specular=".12" shininess=".25"/>
+    <material name="petal" rgba=".96 .93 .78 1" specular=".12" shininess=".25"/>
+    <material name="centre" rgba=".86 .54 .085 1" specular=".12" shininess=".25"/>
+  </asset>
+  <worldbody>
+    <body name="plant">
+      <frame pos="0 0 0.035" euler="0 0 0">
+        <replicate count="6" euler="0 0 1.047198">
+          <frame euler="0 -0.32 0"><geom type="mesh" mesh="blade" material="leaf"/></frame>
+        </replicate>
+      </frame>
+      <frame pos="0 0 0.063" euler="0 0 0.43">
+        <replicate count="5" euler="0 0 1.256637">
+          <frame euler="0 -0.65 0"><geom type="mesh" mesh="blade" material="leaf"/></frame>
+        </replicate>
+      </frame>
+      <geom type="capsule" fromto="0 0 .012  0.01 0.04 0.47" size=".0036" material="leaf"/>
+      <frame pos="0.01 0.04 0.47" euler="0.17 0.26 0">
+        <replicate count="11" euler="0 0 0.571199">
+          <geom type="ellipsoid" pos=".028 0 .002" size=".029 .009 .0045" material="petal"/>
+        </replicate>
+        <geom type="ellipsoid" pos="0 0 .009" size=".020 .020 .011" material="centre"/>
+      </frame>
+      <geom type="capsule" fromto="0 0 .012  0.12 0.045 0.395" size=".0036" material="leaf"/>
+      <frame pos="0.12 0.045 0.395" euler="-0.2 0.11 0">
+        <replicate count="11" euler="0 0 0.571199">
+          <geom type="ellipsoid" pos=".028 0 .002" size=".029 .009 .0045" material="petal"/>
+        </replicate>
+        <geom type="ellipsoid" pos="0 0 .009" size=".020 .020 .011" material="centre"/>
+      </frame>
+      <geom type="capsule" fromto="0 0 .012  -0.06 -0.079 0.355" size=".0036" material="leaf"/>
+      <frame pos="-0.06 -0.079 0.355" euler="0.4 -0.13 0">
+        <replicate count="11" euler="0 0 0.571199">
+          <geom type="ellipsoid" pos=".028 0 .002" size=".029 .009 .0045" material="petal"/>
+        </replicate>
+        <geom type="ellipsoid" pos="0 0 .009" size=".020 .020 .011" material="centre"/>
+      </frame>
+      <geom type="capsule" fromto="0 0 .012  0.055 -0.09 0.415" size=".0036" material="leaf"/>
+      <frame pos="0.055 -0.09 0.415" euler="-0.22 -0.21 0">
+        <replicate count="11" euler="0 0 0.571199">
+          <geom type="ellipsoid" pos=".028 0 .002" size=".029 .009 .0045" material="petal"/>
+        </replicate>
+        <geom type="ellipsoid" pos="0 0 .009" size=".020 .020 .011" material="centre"/>
+      </frame>
+      <geom type="capsule" fromto="0 0 .012  -0.115 0.03 0.41" size=".0036" material="leaf"/>
+      <frame pos="-0.115 0.03 0.41" euler="0.25 0.36 0">
+        <replicate count="11" euler="0 0 0.571199">
+          <geom type="ellipsoid" pos=".028 0 .002" size=".029 .009 .0045" material="petal"/>
+        </replicate>
+        <geom type="ellipsoid" pos="0 0 .009" size=".020 .020 .011" material="centre"/>
+      </frame>
+    </body>
+  </worldbody>
+</mujoco>

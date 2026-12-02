@@ -1,0 +1,45 @@
+<mujoco model="dracaena">
+  <compiler angle="radian"/>
+  <default>
+    <geom group="2" contype="0" conaffinity="0" density="0"/>
+  </default>
+  <asset>
+    <mesh name="blade" vertex="
+        0.0015 -0.0006 0.0005  0.0015 0.0000 0.0007  0.0015 0.0006 0.0005
+        0.0372 -0.0113 0.0100  0.0372 0.0000 0.0162  0.0372 0.0113 0.0100
+        0.0992 -0.0221 0.0194  0.0992 0.0000 0.0337  0.0992 0.0221 0.0194
+        0.1705 -0.0240 0.0135  0.1705 0.0000 0.0303  0.1705 0.0240 0.0135
+        0.2356 -0.0182 -0.0090  0.2356 0.0000 0.0026  0.2356 0.0182 -0.0090
+        0.2821 -0.0091 -0.0333  0.2821 0.0000 -0.0286  0.2821 0.0091 -0.0333
+        0.3100 -0.0003 -0.0500  0.3100 0.0000 -0.0500  0.3100 0.0003 -0.0500"
+          face="0 3 1  1 3 4  1 4 2  2 4 5  3 6 4  4 6 7  4 7 5  5 7 8  6 9 7  7 9 10  7 10 8  8 10 11  9 12 10  10 12 13  10 13 11  11 13 14  12 15 13  13 15 16  13 16 14  14 16 17  15 18 16  16 18 19  16 19 17  17 19 20"/>
+    <material name="jade" rgba=".17 .38 .12 1" specular=".12" shininess=".25"/>
+    <material name="sprout" rgba=".30 .48 .14 1" specular=".12" shininess=".25"/>
+    <material name="deep" rgba=".10 .28 .09 1" specular=".12" shininess=".25"/>
+  </asset>
+  <worldbody>
+    <body name="plant">
+      <geom type="capsule" fromto="0 0 .005  0 0 .24" size=".017" rgba=".32 .26 .14 1"/>
+      <frame pos="0 0 0.18" euler="0 0 0">
+        <replicate count="9" euler="0 0 0.698132">
+          <frame euler="0 -0.24 0"><geom type="mesh" mesh="blade" material="deep"/></frame>
+        </replicate>
+      </frame>
+      <frame pos="0 0 0.21" euler="0 0 0.28">
+        <replicate count="8" euler="0 0 0.785398">
+          <frame euler="0 -0.54 0"><geom type="mesh" mesh="blade" material="jade"/></frame>
+        </replicate>
+      </frame>
+      <frame pos="0 0 0.235" euler="0 0 0.6">
+        <replicate count="7" euler="0 0 0.897598">
+          <frame euler="0 -0.92 0"><geom type="mesh" mesh="blade" material="sprout"/></frame>
+        </replicate>
+      </frame>
+      <frame pos="0 0 0.245" euler="0 0 0.04">
+        <replicate count="5" euler="0 0 1.256637">
+          <frame euler="0 -1.28 0"><geom type="mesh" mesh="blade" material="jade"/></frame>
+        </replicate>
+      </frame>
+    </body>
+  </worldbody>
+</mujoco>

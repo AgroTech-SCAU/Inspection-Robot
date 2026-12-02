@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>inspection_robot_sim</name>
+  <version>0.1.0</version>
+  <description>Indoor potted plant inspection world and native MuJoCo simulator.</description>
+  <maintainer email="kaerei86@gmail.com">kaede-rei</maintainer>
+  <license>Unspecified</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <exec_depend>inspection_robot_description</exec_depend>
+  <exec_depend>ament_index_python</exec_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

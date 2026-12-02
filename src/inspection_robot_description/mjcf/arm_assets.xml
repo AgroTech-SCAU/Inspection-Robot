@@ -1,0 +1,20 @@
+<mujocoinclude>
+  <asset>
+    <material name="arm_cast" rgba="0.68 0.71 0.73 1" specular="0.38" shininess="0.32"/>
+    <material name="arm_joint" rgba="0.22 0.27 0.30 1" specular="0.38" shininess="0.32"/>
+    <mesh name="arm_base_link" file="../meshes/arm/base_link.stl"/>
+    <mesh name="arm_link1-2" file="../meshes/arm/link1-2.stl"/>
+    <mesh name="arm_link2-3" file="../meshes/arm/link2-3.stl"/>
+    <mesh name="arm_link3-4" file="../meshes/arm/link3-4.stl"/>
+    <mesh name="arm_link4-5" file="../meshes/arm/link4-5.stl"/>
+    <mesh name="arm_link5-6" file="../meshes/arm/link5-6.stl"/>
+    <mesh name="arm_link6-7" file="../meshes/arm/link6-7.stl"/>
+    <mesh name="arm_finger_left" file="../meshes/arm/finger_left.stl"/>
+    <mesh name="arm_finger_right" file="../meshes/arm/finger_right.stl"/>
+  </asset>
+  <!-- Suppress the two folded/adjacent contacts listed in the DM-Arm SRDF. -->
+  <contact>
+    <exclude body1="arm_base" body2="link1-2"/>
+    <exclude body1="link2-3" body2="link5-6"/>
+  </contact>
+</mujocoinclude>

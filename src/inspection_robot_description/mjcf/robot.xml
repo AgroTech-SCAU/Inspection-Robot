@@ -1,0 +1,6 @@
+<mujoco model="inspection_robot">
+  <compiler angle="radian"/>
+  <include file="arm_assets.xml"/>
+  <include file="chassis.xml"/>
+  <include file="arm_actuators.xml"/>
+</mujoco>

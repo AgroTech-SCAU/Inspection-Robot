@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Run or render the inspection robot in its MuJoCo world."""
+
+import argparse
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from xml.etree import ElementTree as ET
+
+
+def package_paths():
+    sim = Path(__file__).resolve().parents[1]
+    if (sim / "worlds").is_dir():
+        return sim, sim.parent / "inspection_robot_description"
+
+    from ament_index_python.packages import get_package_share_path
+
+    return (get_package_share_path("inspection_robot_sim"),
+            get_package_share_path("inspection_robot_description"))
+
+
+def scene_xml():
+    sim, description = package_paths()
+    scene = ET.Element("mujoco", model="inspection_robot_room")
+    for part in (sim / "worlds" / "inspection_room.xml", description / "mjcf" / "robot.xml"):
+        ET.SubElement(scene, "include", file=str(part))
+    return ET.tostring(scene, encoding="unicode")
+
+
+def save_frame(mujoco, model, data, camera, output):
+    # PPM stores the renderer's RGB bytes directly, with no image-library dependency.
+    width, height = 640, 480
+    with mujoco.Renderer(model, height=height, width=width) as renderer:
+        renderer.update_scene(data, camera=camera)
+        pixels = renderer.render()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with output.open("wb") as stream:
+        stream.write(f"P6\n{width} {height}\n255\n".encode("ascii"))
+        stream.write(pixels.tobytes())
+
+
+def main():
+    parser = argparse.ArgumentParser(description="巡检机器人 MuJoCo 仿真，默认打开原生交互窗口")
+    parser.add_argument("--steps", type=int, metavar="N", help="无窗口推进 N 个物理步后退出")
+    parser.add_argument("--snapshot", type=Path, metavar="FILE.ppm", help="无窗口保存一帧 RGB 图像")
+    parser.add_argument("--camera", choices=("wrist_rgb", "overview"), default="wrist_rgb",
+                        help="快照相机，默认腕部相机")
+    args = parser.parse_args()
+    if args.steps is not None and args.steps < 0:
+        parser.error("--steps 需为非负整数")
+    if args.snapshot:
+        if args.snapshot.suffix.lower() != ".ppm":
+            parser.error("--snapshot 路径需使用 .ppm 扩展名")
+        os.environ.setdefault("MUJOCO_GL", "egl")
+
+    import mujoco
+
+    if args.steps is None and args.snapshot is None:
+        import mujoco.viewer
+        # A file-backed scene enables the native viewer's initial framing and Reload.
+        with TemporaryDirectory(prefix="inspection_robot_") as session:
+            entry = Path(session) / "inspection.xml"
+            entry.write_text(scene_xml(), encoding="utf-8")
+            mujoco.viewer.launch_from_path(str(entry))
+        return
+
+    model = mujoco.MjModel.from_xml_string(scene_xml())
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    if args.steps:
+        mujoco.mj_step(model, data, nstep=args.steps)
+        mujoco.mj_forward(model, data)
+    if args.snapshot:
+        save_frame(mujoco, model, data, args.camera, args.snapshot)
+        print(f"{args.camera} → {args.snapshot}")
+    print(f"MuJoCo {mujoco.__version__} | t={data.time:.3f} s | "
+          f"{model.nu} actuators | {model.ncam} cameras")
+
+
+if __name__ == "__main__":
+    main()

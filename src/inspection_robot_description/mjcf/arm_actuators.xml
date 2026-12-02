@@ -1,0 +1,10 @@
+<mujocoinclude>
+  <actuator>
+    <position name="arm_joint1" joint="joint1" kp="80" kv="1.5" ctrllimited="true" ctrlrange="-2.0943951023931953 2.0943951023931953" forcelimited="true" forcerange="-30 30"/>
+    <position name="arm_joint2" joint="joint2" kp="200" kv="4" ctrllimited="true" ctrlrange="-0.08726646259971647 3.141592653589793" forcelimited="true" forcerange="-30 30"/>
+    <position name="arm_joint3" joint="joint3" kp="360" kv="4.8" ctrllimited="true" ctrlrange="-0.08726646259971647 4.71238898038469" forcelimited="true" forcerange="-30 30"/>
+    <position name="arm_joint4" joint="joint4" kp="120" kv="1.8" ctrllimited="true" ctrlrange="-1.95 1.5707963267948966" forcelimited="true" forcerange="-8 8"/>
+    <position name="arm_joint5" joint="joint5" kp="30" kv="0.5" ctrllimited="true" ctrlrange="-1.5707963267948966 1.5707963267948966" forcelimited="true" forcerange="-8 8"/>
+    <position name="arm_joint6" joint="joint6" kp="10" kv="0.28" ctrllimited="true" ctrlrange="-2.0943951023931953 2.0943951023931953" forcelimited="true" forcerange="-8 8"/>
+  </actuator>
+</mujocoinclude>
