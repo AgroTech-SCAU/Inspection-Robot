@@ -1,0 +1,291 @@
+#!/usr/bin/env python3
+"""Replay the arm poses saved by the manual inspection workflow.
+
+Reads a ``manual_poses_<wall_ms>.yaml`` file (or the newest one under
+``records_dir``), moves the arm through the recorded joint angles, optionally
+re-captures each view, and returns home. Use ``dwell`` to control how long each
+pose stays in view.
+"""
+
+import glob
+import math
+import os
+import time
+from pathlib import Path
+
+import rclpy
+import yaml
+from action_msgs.msg import GoalStatus
+from ament_index_python.packages import get_package_share_directory
+from builtin_interfaces.msg import Duration
+from inspection_interfaces.srv import CaptureWrist, SetArmPose
+from nav2_msgs.action import NavigateToPose, Spin
+from rclpy.action import ActionClient
+from rclpy.node import Node
+from rclpy.time import Time
+from tf2_ros import Buffer, TransformListener
+
+
+class PoseReplay(Node):
+    def __init__(self):
+        super().__init__("pose_replay")
+        self.declare_parameter("poses_file", "")
+        self.declare_parameter("records_dir", str(Path.cwd() / "inspection_records"))
+        self.declare_parameter(
+            "stations_file",
+            os.path.join(
+                get_package_share_directory("inspection_robot_mission"),
+                "config", "stations.yaml"))
+        self.declare_parameter("dwell", 3.0)
+        self.declare_parameter("loop", False)
+        self.declare_parameter("capture", False)
+        self.declare_parameter("return_home", True)
+        self.declare_parameter("navigate", True)
+        self.declare_parameter("nav_timeout_ms", 120000)
+        self.declare_parameter("home_pose", [0.0] * 6)
+        self.declare_parameter("arm_timeout", 8.0)
+        self.declare_parameter("capture_timeout", 10.0)
+
+        self.dwell_seconds = float(self.get_parameter("dwell").value)
+        self.loop = bool(self.get_parameter("loop").value)
+        self.capture_enabled = bool(self.get_parameter("capture").value)
+        self.return_home = bool(self.get_parameter("return_home").value)
+        self.navigate = bool(self.get_parameter("navigate").value)
+        self.nav_timeout_ms = int(self.get_parameter("nav_timeout_ms").value)
+        home = [float(value) for value in self.get_parameter("home_pose").value]
+        self.home_pose = home if len(home) == 6 else [0.0] * 6
+        self.arm_timeout = float(self.get_parameter("arm_timeout").value)
+        self.capture_timeout = float(self.get_parameter("capture_timeout").value)
+
+        self.arm_client = self.create_client(SetArmPose, "/arm/set_pose")
+        self.capture_client = self.create_client(CaptureWrist, "/wrist/capture")
+        self.nav_client = ActionClient(self, NavigateToPose, "navigate_to_pose")
+        self.spin_client = ActionClient(self, Spin, "spin")
+        self.tf_buffer = Buffer()
+        self.tf_listener = TransformListener(self.tf_buffer, self)
+        self.session_folder = ""
+
+    def resolve_file(self):
+        path = str(self.get_parameter("poses_file").value).strip()
+        if path:
+            return Path(path).expanduser()
+        root = Path(str(self.get_parameter("records_dir").value)).expanduser()
+        files = glob.glob(str(root / "**" / "manual_poses_*.yaml"), recursive=True)
+        if not files:
+            return None
+        return Path(max(files, key=os.path.getmtime))
+
+    def call_service(self, client, request, timeout):
+        if not client.wait_for_service(timeout_sec=min(timeout, 5.0)):
+            self.get_logger().error(f"服务不可用：{client.srv_name}")
+            return None
+        future = client.call_async(request)
+        rclpy.spin_until_future_complete(self, future, timeout_sec=timeout)
+        if not future.done():
+            self.get_logger().error(f"服务超时：{client.srv_name}")
+            return None
+        try:
+            return future.result()
+        except Exception as error:  # noqa: BLE001 - report any client-side failure
+            self.get_logger().error(f"服务异常：{error}")
+            return None
+
+    def current_yaw(self):
+        try:
+            transform = self.tf_buffer.lookup_transform(
+                "map", "base_footprint", Time())
+        except Exception as error:  # noqa: BLE001 - report any TF failure
+            self.get_logger().warn(f"读取底盘朝向失败：{error}")
+            return None
+        rotation = transform.transform.rotation
+        return math.atan2(
+            2.0 * (rotation.w * rotation.z + rotation.x * rotation.y),
+            1.0 - 2.0 * (rotation.y * rotation.y + rotation.z * rotation.z))
+
+    def call_action(self, client, goal, timeout, label):
+        if not client.wait_for_server(timeout_sec=30.0):
+            self.get_logger().error(f"动作服务器不可用：{label}")
+            return None
+        send_future = client.send_goal_async(goal)
+        deadline = time.monotonic() + 10.0
+        while rclpy.ok() and not send_future.done():
+            rclpy.spin_once(self, timeout_sec=0.1)
+            if time.monotonic() > deadline:
+                self.get_logger().error(f"{label}目标未被接受")
+                return None
+        handle = send_future.result()
+        if handle is None or not handle.accepted:
+            self.get_logger().error(f"{label}目标被拒绝")
+            return None
+
+        result_future = handle.get_result_async()
+        deadline = time.monotonic() + timeout
+        while rclpy.ok() and not result_future.done():
+            rclpy.spin_once(self, timeout_sec=0.1)
+            if time.monotonic() > deadline:
+                self.get_logger().error(f"{label}超时")
+                handle.cancel_goal_async()
+                return None
+        if not result_future.done():
+            return None
+        return result_future.result()
+
+    def align_to(self, target_yaw):
+        current = self.current_yaw()
+        if current is None:
+            return False
+        delta = math.atan2(
+            math.sin(target_yaw - current), math.cos(target_yaw - current))
+        if abs(delta) < 0.10:
+            return True
+        self.get_logger().info(
+            f"车头对准：当前 {current:.2f}，目标 {target_yaw:.2f}，转 {delta:.2f} rad")
+        goal = Spin.Goal()
+        goal.target_yaw = float(delta)
+        goal.time_allowance = Duration(sec=25, nanosec=0)
+        result = self.call_action(self.spin_client, goal, 35.0, "转向")
+        return result is not None and result.status == GoalStatus.STATUS_SUCCEEDED
+
+    def station_goal(self, station):
+        """Fallback goal for pose files saved before base_pose existed."""
+        path = str(self.get_parameter("stations_file").value)
+        try:
+            with open(path, "r", encoding="utf-8") as stream:
+                data = yaml.safe_load(stream) or {}
+        except OSError as error:
+            self.get_logger().warn(f"读取站点配置失败：{error}")
+            return None
+        for entry in data.get("stations", []):
+            if entry.get("name") != station:
+                continue
+            goal = entry.get("goal", {})
+            return {"x": float(goal.get("x", 0.0)),
+                    "y": float(goal.get("y", 0.0)),
+                    "yaw": float(goal.get("yaw", 0.0))}
+        return None
+
+    def navigate_to(self, base_pose):
+        """Drive back to the chassis pose saved with the photo session."""
+        x = float(base_pose.get("x", 0.0))
+        y = float(base_pose.get("y", 0.0))
+        yaw = float(base_pose.get("yaw", 0.0))
+        self.get_logger().info(
+            f"先导航到拍摄位置：({x:.2f}, {y:.2f}, {yaw:.2f})")
+        goal = NavigateToPose.Goal()
+        goal.pose.header.frame_id = "map"
+        goal.pose.pose.position.x = x
+        goal.pose.pose.position.y = y
+        goal.pose.pose.orientation.z = math.sin(yaw / 2.0)
+        goal.pose.pose.orientation.w = math.cos(yaw / 2.0)
+        result = self.call_action(
+            self.nav_client, goal, self.nav_timeout_ms / 1000.0, "导航")
+        if result is None or result.status != GoalStatus.STATUS_SUCCEEDED:
+            self.get_logger().warn("导航失败，仍在当前位置回放机械臂")
+            return False
+        self.align_to(yaw)
+        self.get_logger().info("已到达拍摄位置")
+        return True
+
+    def move_arm(self, pose):
+        request = SetArmPose.Request()
+        request.positions = [float(value) for value in pose]
+        request.timeout = self.arm_timeout
+        response = self.call_service(
+            self.arm_client, request, self.arm_timeout + 3.0)
+        if response is None or not response.success:
+            message = "超时" if response is None else response.message
+            self.get_logger().warn(f"摆位失败：{message}")
+            return False
+        return True
+
+    def capture(self, station, view):
+        request = CaptureWrist.Request()
+        request.station = station
+        request.view = view
+        request.folder = self.session_folder
+        response = self.call_service(
+            self.capture_client, request, self.capture_timeout)
+        if response is None or not response.success:
+            self.get_logger().warn(f"{view} 拍照失败")
+            return
+        self.get_logger().info(f"{view} → {response.image_path}")
+
+    def dwell(self):
+        deadline = time.monotonic() + self.dwell_seconds
+        while rclpy.ok() and time.monotonic() < deadline:
+            rclpy.spin_once(self, timeout_sec=0.1)
+
+    def replay_once(self, station, poses):
+        self.session_folder = time.strftime("replay_%Y%m%d_%H%M%S")
+        for index, entry in enumerate(poses):
+            pose = entry.get("joints") if isinstance(entry, dict) else entry
+            if not isinstance(pose, list) or len(pose) != 6:
+                self.get_logger().warn(f"第 {index + 1} 个位姿格式不对，跳过")
+                continue
+            if isinstance(entry, dict):
+                view = str(entry.get("view", f"photo_{index + 1}"))
+            else:
+                view = f"photo_{index + 1}"
+            self.get_logger().info(f"移动到第 {index + 1} 个位姿（{view}）")
+            started = time.monotonic()
+            if not self.move_arm(pose):
+                continue
+            self.get_logger().info(
+                f"{view} 到位，用时 {time.monotonic() - started:.2f} s")
+            if self.capture_enabled:
+                self.capture(station, f"replay_{index + 1}")
+            self.dwell()
+        if self.return_home and self.move_arm(self.home_pose):
+            self.get_logger().info("回放结束，机械臂回到原位")
+
+    def run(self):
+        path = self.resolve_file()
+        if path is None or not path.exists():
+            self.get_logger().error(
+                "没有找到位姿文件：请传 poses_file，或先在手动拍摄里拍满三张")
+            return
+        try:
+            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except OSError as error:
+            self.get_logger().error(f"读取位姿文件失败：{error}")
+            return
+        poses = data.get("poses", [])
+        if not poses:
+            self.get_logger().error(f"位姿文件为空：{path}")
+            return
+        station = str(data.get("station", "replay"))
+        self.get_logger().info(f"自动查看 {path}：{len(poses)} 个位姿")
+        base_pose = data.get("base_pose")
+        if not (isinstance(base_pose, dict) and base_pose):
+            base_pose = self.station_goal(station)
+            if base_pose:
+                self.get_logger().info("位姿文件没有 base_pose，改用站点目标导航")
+        if self.navigate:
+            if base_pose:
+                self.navigate_to(base_pose)
+            else:
+                self.get_logger().warn("没有可用的导航目标，跳过导航，直接摆臂")
+        while rclpy.ok():
+            self.replay_once(station, poses)
+            if not self.loop:
+                break
+        self.get_logger().info("自动查看结束")
+
+
+def main():
+    rclpy.init()
+    node = PoseReplay()
+    try:
+        node.run()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        try:
+            node.destroy_node()
+            rclpy.shutdown()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    main()

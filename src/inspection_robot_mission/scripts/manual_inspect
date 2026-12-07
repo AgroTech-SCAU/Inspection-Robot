@@ -1,0 +1,375 @@
+#!/usr/bin/env python3
+"""Manual three-photo inspection workflow.
+
+Launching the workflow first drives the robot to the goal of the configured
+station. Once stopped, the MuJoCo window's Control sliders drive the six arm
+joints and the live wrist camera is shown in RViz (``/wrist/image_raw``).
+Press ``C`` in the MuJoCo window to take a photo; the bridge forwards it as
+``/manual/capture_request``. After three photos this node sends the arm back to
+its home pose.
+"""
+
+import math
+import os
+import time
+from pathlib import Path
+
+import rclpy
+import yaml
+from action_msgs.msg import GoalStatus
+from ament_index_python.packages import get_package_share_directory
+from builtin_interfaces.msg import Duration
+from geometry_msgs.msg import Twist
+from inspection_interfaces.srv import CaptureWrist
+from nav2_msgs.action import NavigateToPose, Spin
+from nav_msgs.msg import Odometry
+from rclpy.action import ActionClient
+from rclpy.node import Node
+from rclpy.time import Time
+from sensor_msgs.msg import JointState
+from std_msgs.msg import Empty, Float64MultiArray
+from tf2_ros import Buffer, TransformListener
+
+ARM_JOINTS = ("joint1", "joint2", "joint3", "joint4", "joint5", "joint6")
+HOME_POSE = (0.0,) * 6
+
+
+class ManualInspect(Node):
+    def __init__(self):
+        super().__init__("manual_inspect")
+        self.declare_parameter("station", "group_a")
+        self.declare_parameter(
+            "stations_file",
+            os.path.join(
+                get_package_share_directory("inspection_robot_mission"),
+                "config", "stations.yaml"))
+        self.declare_parameter("nav_timeout_ms", 120000)
+        self.declare_parameter("photos", 3)
+        self.declare_parameter("settle_timeout", 5.0)
+        self.declare_parameter("max_linear", 0.02)
+        self.declare_parameter("max_angular", 0.05)
+        self.declare_parameter("home_pose", list(HOME_POSE))
+
+        self.station = str(self.get_parameter("station").value)
+        self.nav_timeout_ms = int(self.get_parameter("nav_timeout_ms").value)
+        self.photo_target = max(1, int(self.get_parameter("photos").value))
+        self.settle_timeout = float(self.get_parameter("settle_timeout").value)
+        self.max_linear = float(self.get_parameter("max_linear").value)
+        self.max_angular = float(self.get_parameter("max_angular").value)
+        home = [float(value) for value in self.get_parameter("home_pose").value]
+        self.home_pose = home if len(home) == len(ARM_JOINTS) else list(HOME_POSE)
+
+        self.arm_pub = self.create_publisher(
+            Float64MultiArray, "/arm/joint_target", 10)
+        self.cmd_pub = self.create_publisher(Twist, "/cmd_vel", 10)
+        self.capture_client = self.create_client(CaptureWrist, "/wrist/capture")
+        self.nav_client = ActionClient(self, NavigateToPose, "navigate_to_pose")
+        self.spin_client = ActionClient(self, Spin, "spin")
+        self.tf_buffer = Buffer()
+        self.tf_listener = TransformListener(self.tf_buffer, self)
+        self.create_subscription(Odometry, "/odom", self.on_odom, 10)
+        self.create_subscription(JointState, "/joint_states", self.on_joints, 10)
+        self.create_subscription(
+            Empty, "/manual/capture_request", self.on_capture_request, 10)
+
+        self.joint_positions = None
+        self.linear = 0.0
+        self.angular = 0.0
+        self.last_odom_time = None
+        self.photos_taken = 0
+        self.capture_pending = False
+        self.pending_view = ""
+        self.round_poses = []
+        self.round_file = None
+        self.round_folder = None
+        self.round_base_pose = None
+
+    # ------------------------------------------------------------------ helpers
+    def on_odom(self, message):
+        self.linear = math.hypot(
+            message.twist.twist.linear.x, message.twist.twist.linear.y)
+        self.angular = abs(message.twist.twist.angular.z)
+        self.last_odom_time = time.monotonic()
+
+    def on_joints(self, message):
+        positions = {name: float(value)
+                     for name, value in zip(message.name, message.position)}
+        if all(name in positions for name in ARM_JOINTS):
+            self.joint_positions = [positions[name] for name in ARM_JOINTS]
+
+    def hold_stop(self):
+        self.cmd_pub.publish(Twist())
+
+    def publish_target(self, values):
+        message = Float64MultiArray()
+        message.data = [float(value) for value in values]
+        self.arm_pub.publish(message)
+
+    def load_goal(self):
+        path = str(self.get_parameter("stations_file").value)
+        try:
+            with open(path, "r", encoding="utf-8") as stream:
+                data = yaml.safe_load(stream) or {}
+        except OSError as error:
+            self.get_logger().error(f"读取站点配置失败：{error}")
+            return None
+        for entry in data.get("stations", []):
+            if entry.get("name") != self.station:
+                continue
+            goal = entry.get("goal", {})
+            yaw = float(goal.get("yaw", 0.0))
+            face_yaw = float(entry.get("face_yaw", yaw))
+            return (float(goal.get("x", 0.0)),
+                    float(goal.get("y", 0.0)),
+                    yaw,
+                    face_yaw)
+        self.get_logger().error(f"站点配置中没有 {self.station}：{path}")
+        return None
+
+    def current_pose(self):
+        try:
+            transform = self.tf_buffer.lookup_transform(
+                "map", "base_footprint", Time())
+        except Exception as error:  # noqa: BLE001 - report any TF failure
+            self.get_logger().warn(f"读取底盘位姿失败：{error}")
+            return None
+        translation = transform.transform.translation
+        rotation = transform.transform.rotation
+        yaw = math.atan2(
+            2.0 * (rotation.w * rotation.z + rotation.x * rotation.y),
+            1.0 - 2.0 * (rotation.y * rotation.y + rotation.z * rotation.z))
+        return {"x": float(translation.x),
+                "y": float(translation.y),
+                "yaw": float(yaw)}
+
+    def current_yaw(self):
+        pose = self.current_pose()
+        return None if pose is None else pose["yaw"]
+
+    def align_to(self, target_yaw):
+        """Rotate in place to face the configured plant."""
+        current = self.current_yaw()
+        if current is None:
+            return False
+        delta = math.atan2(
+            math.sin(target_yaw - current), math.cos(target_yaw - current))
+        if abs(delta) < 0.10:
+            return True
+        self.get_logger().info(
+            f"车头对准：当前 {current:.2f}，目标 {target_yaw:.2f}，转 {delta:.2f} rad")
+        if not self.spin_client.wait_for_server(timeout_sec=10.0):
+            self.get_logger().error("转向动作服务器不可用")
+            return False
+
+        request = Spin.Goal()
+        request.target_yaw = float(delta)
+        request.time_allowance = Duration(sec=25, nanosec=0)
+        send_future = self.spin_client.send_goal_async(request)
+        deadline = time.monotonic() + 10.0
+        while rclpy.ok() and not send_future.done():
+            rclpy.spin_once(self, timeout_sec=0.1)
+            if time.monotonic() > deadline:
+                self.get_logger().error("转向目标未被接受")
+                return False
+        handle = send_future.result()
+        if handle is None or not handle.accepted:
+            self.get_logger().error("转向目标被拒绝")
+            return False
+
+        result_future = handle.get_result_async()
+        deadline = time.monotonic() + 30.0
+        while rclpy.ok() and not result_future.done():
+            rclpy.spin_once(self, timeout_sec=0.1)
+            if time.monotonic() > deadline:
+                self.get_logger().error("转向超时")
+                return False
+        if result_future.result().status != GoalStatus.STATUS_SUCCEEDED:
+            self.get_logger().warn("转向未成功，继续拍摄")
+            return False
+        return True
+
+    def navigate_to_station(self):
+        goal = self.load_goal()
+        if goal is None:
+            self.get_logger().warn("跳过导航，直接进入拍摄模式")
+            return False
+        x, y, yaw, face_yaw = goal
+        self.get_logger().info(
+            f"导航到站点 {self.station}：({x:.2f}, {y:.2f}, {yaw:.2f})")
+        if not self.nav_client.wait_for_server(timeout_sec=30.0):
+            self.get_logger().error("导航动作服务器不可用，跳过导航")
+            return False
+
+        request = NavigateToPose.Goal()
+        request.pose.header.frame_id = "map"
+        request.pose.pose.position.x = x
+        request.pose.pose.position.y = y
+        request.pose.pose.orientation.z = math.sin(yaw / 2.0)
+        request.pose.pose.orientation.w = math.cos(yaw / 2.0)
+
+        send_future = self.nav_client.send_goal_async(request)
+        deadline = time.monotonic() + 10.0
+        while rclpy.ok() and not send_future.done():
+            rclpy.spin_once(self, timeout_sec=0.1)
+            if time.monotonic() > deadline:
+                self.get_logger().error("导航目标未被接受")
+                return False
+        handle = send_future.result()
+        if handle is None or not handle.accepted:
+            self.get_logger().error("导航目标被拒绝")
+            return False
+
+        result_future = handle.get_result_async()
+        deadline = time.monotonic() + self.nav_timeout_ms / 1000.0
+        while rclpy.ok() and not result_future.done():
+            rclpy.spin_once(self, timeout_sec=0.1)
+            if time.monotonic() > deadline:
+                self.get_logger().error("导航超时，取消目标")
+                handle.cancel_goal_async()
+                return False
+        if not result_future.done():
+            return False
+        if result_future.result().status != GoalStatus.STATUS_SUCCEEDED:
+            self.get_logger().error("导航失败，进入拍摄模式")
+            return False
+        self.get_logger().info("已到达目标位置")
+        self.align_to(face_yaw)
+        return True
+
+    def wait_ready(self):
+        """Hold the chassis still until the arm state and a settled base arrive."""
+        deadline = time.monotonic() + self.settle_timeout + 3.0
+        stable_since = None
+        while rclpy.ok() and time.monotonic() < deadline:
+            self.hold_stop()
+            rclpy.spin_once(self, timeout_sec=0.05)
+            now = time.monotonic()
+            fresh = (self.last_odom_time is not None
+                     and now - self.last_odom_time < 1.0)
+            if fresh and self.linear <= self.max_linear and self.angular <= self.max_angular:
+                stable_since = stable_since if stable_since is not None else now
+                if now - stable_since >= 0.3:
+                    self.get_logger().info(
+                        f"手动巡检就绪：站点 {self.station}；"
+                        "在 MuJoCo 窗口用 Control 滑动条摆臂，按 C 拍照")
+                    return True
+            else:
+                stable_since = None
+        self.get_logger().warn("未确认底盘停稳，仍进入拍摄模式")
+        return False
+
+    def capture_pose(self, image_path):
+        """Read the joint angles the bridge recorded with the image."""
+        meta_path = Path(image_path).with_suffix(".yaml")
+        try:
+            data = yaml.safe_load(meta_path.read_text(encoding="utf-8")) or {}
+        except OSError as error:
+            self.get_logger().warn(f"读取拍摄位姿失败：{error}")
+            return self.joint_positions
+        joints = data.get("joints")
+        if isinstance(joints, list) and len(joints) == len(ARM_JOINTS):
+            return [float(value) for value in joints]
+        return self.joint_positions
+
+    def write_round_poses(self):
+        if not self.round_poses:
+            return
+        if self.round_file is None:
+            folder = Path(self.round_poses[0]["image"]).parent
+            self.round_file = folder / f"manual_poses_{int(time.time() * 1000)}.yaml"
+        data = {
+            "station": self.station,
+            "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "base_pose": self.round_base_pose,
+            "poses": self.round_poses,
+        }
+        try:
+            self.round_file.write_text(
+                yaml.safe_dump(data, allow_unicode=True, sort_keys=False),
+                encoding="utf-8")
+        except OSError as error:
+            self.get_logger().warn(f"保存位姿文件失败：{error}")
+            return
+        self.get_logger().info(f"位姿已保存 → {self.round_file}")
+
+    def on_capture_request(self, _message):
+        self.request_capture()
+
+    def request_capture(self):
+        if self.capture_pending:
+            return
+        if not self.capture_client.service_is_ready():
+            self.get_logger().warn("拍照服务 /wrist/capture 未就绪")
+            return
+        if self.photos_taken >= self.photo_target:
+            self.photos_taken = 0
+        request = CaptureWrist.Request()
+        request.station = self.station
+        request.view = f"photo_{self.photos_taken + 1}"
+        if self.round_folder is None:
+            stamp = time.strftime("%Y%m%d_%H%M%S")
+            self.round_folder = f"session_{stamp}_{int(time.time() * 1000) % 1000:03d}"
+            self.round_base_pose = self.current_pose()
+            self.get_logger().info(f"新一轮照片目录：{self.round_folder}")
+        request.folder = self.round_folder
+        self.pending_view = request.view
+        self.capture_pending = True
+        self.get_logger().info(f"正在拍摄第 {self.photos_taken + 1} 张...")
+        future = self.capture_client.call_async(request)
+        future.add_done_callback(self.on_capture_done)
+
+    def on_capture_done(self, future):
+        self.capture_pending = False
+        try:
+            response = future.result()
+        except Exception as error:  # noqa: BLE001 - report any client-side failure
+            self.get_logger().error(f"拍照失败：{error}")
+            return
+        if not response.success:
+            self.get_logger().warn(f"拍照失败：{response.message}")
+            return
+
+        self.photos_taken += 1
+        self.get_logger().info(
+            f"第 {self.photos_taken} 张 → {response.image_path}")
+        pose = self.capture_pose(response.image_path)
+        if pose is not None:
+            self.round_poses.append({
+                "view": self.pending_view,
+                "image": response.image_path,
+                "joints": pose,
+            })
+            self.write_round_poses()
+        if self.photos_taken >= self.photo_target:
+            self.publish_target(self.home_pose)
+            self.get_logger().info(
+                f"已完成 {self.photo_target} 张，机械臂回到原位")
+            self.round_poses = []
+            self.round_file = None
+            self.round_folder = None
+            self.round_base_pose = None
+        else:
+            self.get_logger().info(
+                f"已拍 {self.photos_taken}/{self.photo_target}，继续调整机械臂")
+
+
+def main():
+    rclpy.init()
+    node = ManualInspect()
+    try:
+        node.navigate_to_station()
+        node.wait_ready()
+        node.publish_target(node.joint_positions or node.home_pose)
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        try:
+            node.destroy_node()
+            rclpy.shutdown()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    main()

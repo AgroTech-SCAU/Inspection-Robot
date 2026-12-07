@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""Independent three-view inspection service.
+
+The mission drives to a station and stops. This node then moves the arm to the
+three configured poses, captures one wrist image at each pose, retracts, and
+returns per-view results. It is deliberately independent from the behavior tree:
+callers only provide the station name, view names and joint angles.
+
+Service: /inspect/three_views
+"""
+
+import math
+import threading
+import time
+
+import rclpy
+from geometry_msgs.msg import PoseStamped
+from inspection_interfaces.srv import CaptureWrist, InspectThreeViews, SetArmPose
+from nav_msgs.msg import Odometry
+from rclpy.callback_groups import ReentrantCallbackGroup
+from rclpy.executors import MultiThreadedExecutor
+from rclpy.node import Node
+
+VIEW_COUNT = 3
+
+
+class ThreeViewInspector(Node):
+    def __init__(self):
+        super().__init__("three_view_inspector")
+        self.declare_parameter("settle_timeout", 5.0)
+        self.declare_parameter("arm_timeout", 8.0)
+        self.declare_parameter("capture_timeout", 10.0)
+        self.declare_parameter("post_retract", True)
+        self.declare_parameter("max_linear", 0.02)
+        self.declare_parameter("max_angular", 0.05)
+        self.declare_parameter("home_pose", [0.0] * 6)
+
+        self.settle_timeout = float(self.get_parameter("settle_timeout").value)
+        self.arm_timeout = float(self.get_parameter("arm_timeout").value)
+        self.capture_timeout = float(self.get_parameter("capture_timeout").value)
+        self.post_retract = bool(self.get_parameter("post_retract").value)
+        self.max_linear = float(self.get_parameter("max_linear").value)
+        self.max_angular = float(self.get_parameter("max_angular").value)
+        self.home_pose = [float(value) for value in self.get_parameter("home_pose").value]
+
+        group = ReentrantCallbackGroup()
+        self.arm_client = self.create_client(
+            SetArmPose, "/arm/set_pose", callback_group=group)
+        self.capture_client = self.create_client(
+            CaptureWrist, "/wrist/capture", callback_group=group)
+        self.create_subscription(
+            Odometry, "/odom", self.on_odom, 10, callback_group=group)
+        self.create_service(
+            InspectThreeViews, "/inspect/three_views", self.on_inspect,
+            callback_group=group)
+
+        self.linear = 0.0
+        self.angular = 0.0
+        self.last_odom_time = None
+
+        self.get_logger().info(
+            "三视角巡检服务就绪：/inspect/three_views "
+            f"(settle {self.settle_timeout}s, arm {self.arm_timeout}s, "
+            f"capture {self.capture_timeout}s)")
+
+    # ------------------------------------------------------------------ helpers
+    def on_odom(self, message):
+        self.linear = math.hypot(
+            message.twist.twist.linear.x, message.twist.twist.linear.y)
+        self.angular = abs(message.twist.twist.angular.z)
+        self.last_odom_time = time.monotonic()
+
+    def wait_until_stopped(self):
+        deadline = time.monotonic() + self.settle_timeout
+        stable_since = None
+        while time.monotonic() < deadline:
+            now = time.monotonic()
+            fresh = self.last_odom_time is not None and now - self.last_odom_time < 1.0
+            if fresh and self.linear <= self.max_linear and self.angular <= self.max_angular:
+                if stable_since is None:
+                    stable_since = now
+                elif now - stable_since >= 0.3:
+                    return True
+            else:
+                stable_since = None
+            time.sleep(0.05)
+        return False
+
+    def call_service(self, client, request, timeout):
+        if not client.wait_for_service(timeout_sec=min(timeout, 5.0)):
+            return None
+        event = threading.Event()
+        future = client.call_async(request)
+        future.add_done_callback(lambda _: event.set())
+        if not event.wait(timeout):
+            return None
+        try:
+            return future.result()
+        except Exception as error:  # noqa: BLE001 - report any client-side failure
+            self.get_logger().warn(f"服务调用异常：{error}")
+            return None
+
+    def move_arm(self, pose):
+        request = SetArmPose.Request()
+        request.positions = [float(value) for value in pose]
+        request.timeout = self.arm_timeout
+        response = self.call_service(self.arm_client, request, self.arm_timeout + 3.0)
+        if response is None:
+            return False, "伸臂服务超时"
+        if not response.success:
+            return False, response.message
+        return True, ""
+
+    def capture(self, station, view):
+        request = CaptureWrist.Request()
+        request.station = station
+        request.view = view
+        response = self.call_service(self.capture_client, request, self.capture_timeout)
+        if response is None:
+            return False, "拍照服务超时", None
+        if not response.success:
+            return False, response.message, None
+        return True, "", response
+
+    # ----------------------------------------------------------------- callback
+    def on_inspect(self, request, response):
+        view_names = list(request.view_names)
+        poses = [float(value) for value in request.arm_poses]
+        response.captured = [False] * VIEW_COUNT
+        response.image_paths = [""] * VIEW_COUNT
+        response.camera_poses = [PoseStamped() for _ in range(VIEW_COUNT)]
+
+        if len(view_names) != VIEW_COUNT or len(poses) != VIEW_COUNT * 6:
+            response.success = False
+            response.message = (
+                f"需要 {VIEW_COUNT} 个 view_names 和 {VIEW_COUNT * 6} 个关节角，"
+                f"收到 {len(view_names)} / {len(poses)}")
+            return response
+
+        if not self.wait_until_stopped():
+            response.success = False
+            response.message = "底盘未在超时时间内停稳，未移动机械臂"
+            return response
+
+        self.get_logger().info(f"开始三视角巡检：{request.station}")
+        errors = []
+        arm_moved = False
+
+        try:
+            for index, view in enumerate(view_names):
+                pose = poses[index * 6:(index + 1) * 6]
+                moved = False
+                for attempt in range(2):
+                    moved, error = self.move_arm(pose)
+                    if moved:
+                        break
+                    self.get_logger().warn(
+                        f"{request.station}/{view} 第 {attempt + 1} 次伸臂失败：{error}")
+                if not moved:
+                    errors.append(f"{view}: 伸臂失败")
+                    continue
+                arm_moved = True
+
+                captured = False
+                result = None
+                for attempt in range(2):
+                    captured, error, result = self.capture(request.station, view)
+                    if captured:
+                        break
+                    self.get_logger().warn(
+                        f"{request.station}/{view} 第 {attempt + 1} 次拍照失败：{error}")
+                if not captured:
+                    errors.append(f"{view}: 拍照失败")
+                    continue
+
+                response.captured[index] = True
+                response.image_paths[index] = result.image_path
+                response.camera_poses[index] = result.camera_pose
+                self.get_logger().info(
+                    f"{request.station}/{view} → {result.image_path}")
+        finally:
+            if arm_moved and self.post_retract:
+                retracted, error = self.move_arm(self.home_pose)
+                if not retracted:
+                    errors.append(f"收臂失败: {error}")
+
+        response.success = all(response.captured)
+        response.message = f"{sum(response.captured)}/{VIEW_COUNT} 视角完成"
+        if errors:
+            response.message += "；" + "；".join(errors)
+        self.get_logger().info(
+            f"三视角巡检结束：{request.station} {response.message}")
+        return response
+
+
+def main():
+    rclpy.init()
+    node = ThreeViewInspector()
+    executor = MultiThreadedExecutor(num_threads=4)
+    executor.add_node(node)
+    try:
+        executor.spin()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        executor.shutdown()
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()

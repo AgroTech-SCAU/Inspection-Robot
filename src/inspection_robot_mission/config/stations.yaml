@@ -1,0 +1,26 @@
+# 多站巡检配置（map 坐标，单位 m / rad）。
+# 每个站点必须配置正好 3 个视角；mission_node 到站停稳后调用
+# /inspect/three_views，由独立的三视角巡检节点完成伸臂和拍照。
+stations:
+  - name: group_a
+    # 车头正对右侧雏菊 pot_a2 (2.19, -0.36)，停车点距花盆约 0.95 m。
+    goal: {x: 1.41, y: -0.90, yaw: 0.602}
+    face_yaw: 0.602
+    views:
+      - name: front
+        arm_pose: [0.0, 2.2, 2.4, -0.8, 0.0, 0.0]
+      - name: left
+        arm_pose: [0.5, 2.2, 2.4, -0.8, 0.0, 0.0]
+      - name: right
+        arm_pose: [-0.5, 2.2, 2.4, -0.8, 0.0, 0.0]
+  - name: group_b
+    # 停车点离 pot_b4 约 1.2 m；face_yaw 指向花盆，三视角在此基础上左右偏转。
+    goal: {x: -0.17, y: 0.76, yaw: 1.790}
+    face_yaw: 2.667
+    views:
+      - name: front
+        arm_pose: [0.0, 2.7, 2.8, -0.3, 0.0, 0.0]
+      - name: left
+        arm_pose: [0.3, 2.7, 2.8, -0.3, 0.0, 0.0]
+      - name: right
+        arm_pose: [-0.3, 2.7, 2.8, -0.3, 0.0, 0.0]

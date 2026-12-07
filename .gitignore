@@ -1,9 +1,29 @@
+# 构建与运行产物
 build/
 install/
 log/
 outputs/
+
+# 巡检生成的记录（图片、位姿、manifest、压缩包）
+inspection_records/
+
+# Python 环境与缓存
 /.venv/
-scripts/kaede-rei-sim
 __pycache__/
 *.pyc
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# 本地仿真脚本与日志
+scripts/kaede-rei-sim
 MUJOCO_LOG.TXT
+
+# 截图与系统文件
+.screenshots/
+.DS_Store
+
+# 崩溃转储
+core
+core.*

@@ -1,0 +1,668 @@
+#!/usr/bin/env python3
+"""Bridge the MuJoCo inspection robot to ROS 2 topics."""
+
+import argparse
+import math
+import os
+import struct
+import time
+import zlib
+from pathlib import Path
+
+# Headless machines need EGL; desktops keep the default GLFW backend for the viewer.
+if not os.environ.get("DISPLAY") and not os.environ.get("MUJOCO_GL"):
+    os.environ["MUJOCO_GL"] = "egl"
+
+import mujoco
+import numpy as np
+import rclpy
+from geometry_msgs.msg import PoseStamped, TransformStamped, Twist
+from inspection_interfaces.srv import CaptureWrist, SetArmPose
+from nav_msgs.msg import Odometry
+from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
+from rosgraph_msgs.msg import Clock
+from sensor_msgs.msg import Image, Imu, JointState, LaserScan, PointCloud2
+from sensor_msgs_py import point_cloud2
+from std_msgs.msg import Empty, Float64MultiArray, Header
+from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
+
+import lidar3d
+from scene_loader import scene_xml
+
+WHEEL_RADIUS = 0.11
+WHEEL_TRACK = 0.64
+MAX_WHEEL_SPEED = 8.0
+CMD_TIMEOUT = 0.5
+BASE_HEIGHT = 0.2
+LIDAR_SITE = "lidar_link"
+
+# TF contract from the tracked-chassis calibration: fixed transforms below base_footprint.
+# map -> odom is owned by the navigation stack, so the bridge never publishes it.
+STATIC_TRANSFORMS = (
+    ("base_footprint", "base_link", (0.0, 0.0, BASE_HEIGHT), (0.0, 0.0, 0.0)),
+    ("base_link", "chassis_cad_link",
+     (0.247951164, 0.0, 0.623785841), (0.0, 0.0, 0.0)),
+    ("chassis_cad_link", "lidar_mount_link",
+     (0.158123575840648, 0.0, 0.103682276997015), (0.0, 0.226892802759063, 0.0)),
+    ("lidar_mount_link", "lidar_link", (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
+    ("lidar_link", "livox_frame", (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
+    ("lidar_link", "imu_link", (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
+)
+
+JOINT_NAMES = ("joint1", "joint2", "joint3", "joint4", "joint5", "joint6",
+               "left_wheel_joint", "right_wheel_joint")
+ARM_JOINTS = JOINT_NAMES[:6]
+ARM_ACTUATORS = tuple(f"arm_{name}" for name in ARM_JOINTS)
+WRIST_CAMERA = "wrist_rgb"
+ARM_TOLERANCE = 0.08
+
+
+def rpy_to_quat(roll, pitch, yaw):
+    cr, cp, cy = math.cos(roll / 2), math.cos(pitch / 2), math.cos(yaw / 2)
+    sr, sp, sy = math.sin(roll / 2), math.sin(pitch / 2), math.sin(yaw / 2)
+    return (cr * cp * cy + sr * sp * sy,
+            sr * cp * cy - cr * sp * sy,
+            cr * sp * cy + sr * cp * sy,
+            cr * cp * sy - sr * sp * cy)
+
+
+def quat_to_yaw(w, x, y, z):
+    return math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+
+
+def quat_mul(a, b):
+    aw, ax, ay, az = a
+    bw, bx, by, bz = b
+    return (aw * bw - ax * bx - ay * by - az * bz,
+            aw * bx + ax * bw + ay * bz - az * by,
+            aw * by - ax * bz + ay * bw + az * bx,
+            aw * bz + ax * by - ay * bx + az * bw)
+
+
+def mat_to_quat(matrix):
+    """Convert a row-major rotation matrix to a (w, x, y, z) quaternion."""
+    trace = matrix[0][0] + matrix[1][1] + matrix[2][2]
+    if trace > 0:
+        scale = math.sqrt(trace + 1.0) * 2
+        return (0.25 * scale,
+                (matrix[2][1] - matrix[1][2]) / scale,
+                (matrix[0][2] - matrix[2][0]) / scale,
+                (matrix[1][0] - matrix[0][1]) / scale)
+    if matrix[0][0] > matrix[1][1] and matrix[0][0] > matrix[2][2]:
+        scale = math.sqrt(1.0 + matrix[0][0] - matrix[1][1] - matrix[2][2]) * 2
+        return ((matrix[2][1] - matrix[1][2]) / scale,
+                0.25 * scale,
+                (matrix[0][1] + matrix[1][0]) / scale,
+                (matrix[0][2] + matrix[2][0]) / scale)
+    if matrix[1][1] > matrix[2][2]:
+        scale = math.sqrt(1.0 + matrix[1][1] - matrix[0][0] - matrix[2][2]) * 2
+        return ((matrix[0][2] - matrix[2][0]) / scale,
+                (matrix[0][1] + matrix[1][0]) / scale,
+                0.25 * scale,
+                (matrix[1][2] + matrix[2][1]) / scale)
+    scale = math.sqrt(1.0 + matrix[2][2] - matrix[0][0] - matrix[1][1]) * 2
+    return ((matrix[1][0] - matrix[0][1]) / scale,
+            (matrix[0][2] + matrix[2][0]) / scale,
+            (matrix[1][2] + matrix[2][1]) / scale,
+            0.25 * scale)
+
+
+def write_png(path, pixels):
+    """Write an RGB uint8 array as PNG using only the standard library."""
+    height, width, _ = pixels.shape
+    raw = b"".join(b"\x00" + pixels[row].tobytes() for row in range(height))
+
+    def chunk(tag, payload):
+        body = tag + payload
+        return (struct.pack(">I", len(payload)) + body +
+                struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF))
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) +
+                     chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def safe_name(text):
+    cleaned = "".join(character if character.isalnum() or character in "-_" else "_"
+                      for character in text.strip())
+    return cleaned or "unknown"
+
+
+def sensor(model, data, name):
+    index = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SENSOR, name)
+    start = model.sensor_adr[index]
+    return data.sensordata[start:start + model.sensor_dim[index]]
+
+
+def robot_body_ids(model):
+    base = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "base_link")
+    body_ids = set()
+    for body in range(model.nbody):
+        parent = body
+        while parent > 0:
+            if parent == base:
+                body_ids.add(body)
+                break
+            parent = model.body_parentid[parent]
+    return body_ids
+
+
+def ray_scan(model, data, site_id, beams, max_range, robot_bodies):
+    origin = data.site_xpos[site_id].copy()
+    ranges = np.full(beams, np.inf)
+    increment = 2 * math.pi / beams
+    geom_id = np.zeros(1, dtype=np.int32)
+    for beam in range(beams):
+        angle = -math.pi + beam * increment
+        direction = np.array((math.cos(angle), math.sin(angle), 0.0))
+        start = origin.copy()
+        travelled = 0.0
+        # Skip robot links so the arm and chassis never appear in the scan.
+        for _ in range(12):
+            geom_id[0] = -1
+            hit = mujoco.mj_ray(model, data, start, direction, None, True, -1, geom_id)
+            if hit < 0:
+                break
+            travelled += hit
+            if travelled > max_range:
+                break
+            if model.geom_bodyid[geom_id[0]] not in robot_bodies:
+                ranges[beam] = travelled
+                break
+            start += direction * (hit + 1e-4)
+            travelled += 1e-4
+    return ranges, increment
+
+
+class InspectionBridge(Node):
+    def __init__(self, model, data, args):
+        super().__init__("inspection_bridge")
+        self.model = model
+        self.data = data
+        self.robot_bodies = robot_body_ids(model)
+        self.lidar_site = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, LIDAR_SITE)
+        self.left_actuator = mujoco.mj_name2id(
+            model, mujoco.mjtObj.mjOBJ_ACTUATOR, "left_drive")
+        self.right_actuator = mujoco.mj_name2id(
+            model, mujoco.mjtObj.mjOBJ_ACTUATOR, "right_drive")
+        self.imu_mount = rpy_to_quat(0.0, 0.226892802759063, 0.0)
+        self.joints = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
+                       for name in JOINT_NAMES]
+        self.left_wheel_dof = model.jnt_dofadr[mujoco.mj_name2id(
+            model, mujoco.mjtObj.mjOBJ_JOINT, "left_wheel_joint")]
+        self.right_wheel_dof = model.jnt_dofadr[mujoco.mj_name2id(
+            model, mujoco.mjtObj.mjOBJ_JOINT, "right_wheel_joint")]
+        self.arm_actuators = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_ACTUATOR, name)
+                              for name in ARM_ACTUATORS]
+        self.arm_joints = self.joints[:6]
+        self.wrist_camera = mujoco.mj_name2id(
+            model, mujoco.mjtObj.mjOBJ_CAMERA, WRIST_CAMERA)
+        self.renderer = None
+        self.viewer = None
+        self.cmd = (0.0, 0.0)
+        self.cmd_time = 0.0
+        self.wrist_stream_period = 0.0
+        self.last_wrist_publish = -1.0
+        self.key_capture_requested = False
+
+        self.declare_parameter("publish_clock", True)
+        self.declare_parameter("scan_beams", args.scan_beams)
+        self.declare_parameter("max_range", args.max_range)
+        self.declare_parameter("cloud_azimuth_samples", 240)
+        self.declare_parameter("cloud_channels", 16)
+        self.declare_parameter("cloud_vertical_fov", 0.523599)
+        self.declare_parameter("cloud_vertical_center", 0.226893)
+        self.declare_parameter("cloud_range", 8.0)
+        # 0 disables the live wrist stream used by the manual inspection workflow.
+        self.declare_parameter("wrist_stream_hz", 5.0)
+        self.declare_parameter("arm_max_speed", 1.0)
+        self.declare_parameter("records_dir", str(Path.cwd() / "inspection_records"))
+        # "wheel" integrates noisy wheel speeds into /odom; "truth" publishes the
+        # MuJoCo ground-truth pose (useful for regression comparisons).
+        self.declare_parameter("odom_source", "wheel")
+        self.declare_parameter("wheel_noise_std", 0.05)
+        self.declare_parameter("wheel_slip", 0.02)
+        self.declare_parameter("odom_seed", 7)
+        self.publish_clock = self.get_parameter("publish_clock").value
+        self.odom_source = self.get_parameter("odom_source").value
+        self.wheel_noise_std = float(self.get_parameter("wheel_noise_std").value)
+        self.wheel_slip = float(self.get_parameter("wheel_slip").value)
+        self.odom_rng = np.random.default_rng(int(self.get_parameter("odom_seed").value))
+        self.odom_x = None
+        self.odom_y = 0.0
+        self.odom_yaw = 0.0
+        self.last_odom_time = None
+        self.scan_beams = self.get_parameter("scan_beams").value
+        self.max_range = self.get_parameter("max_range").value
+        self.cloud_range = float(self.get_parameter("cloud_range").value)
+        self.cloud_directions = lidar3d.directions(
+            int(self.get_parameter("cloud_azimuth_samples").value),
+            int(self.get_parameter("cloud_channels").value),
+            float(self.get_parameter("cloud_vertical_fov").value),
+            float(self.get_parameter("cloud_vertical_center").value))
+        wrist_stream_hz = float(self.get_parameter("wrist_stream_hz").value)
+        self.wrist_stream_period = 1.0 / wrist_stream_hz if wrist_stream_hz > 0.0 else 0.0
+        self.arm_max_speed = float(self.get_parameter("arm_max_speed").value)
+        self.records_dir = Path(self.get_parameter("records_dir").value).expanduser().resolve()
+
+        self.clock_pub = self.create_publisher(Clock, "/clock", 10)
+        self.odom_pub = self.create_publisher(Odometry, "/odom", 10)
+        self.imu_pub = self.create_publisher(Imu, "/imu", qos_profile_sensor_data)
+        self.scan_pub = self.create_publisher(LaserScan, "/scan", qos_profile_sensor_data)
+        self.cloud_pub = self.create_publisher(PointCloud2, "/points", qos_profile_sensor_data)
+        self.joint_pub = self.create_publisher(JointState, "/joint_states", 10)
+        self.wrist_pub = self.create_publisher(
+            Image, "/wrist/image_raw", 5)
+        self.capture_request_pub = self.create_publisher(
+            Empty, "/manual/capture_request", 10)
+        self.create_subscription(Twist, "/cmd_vel", self.on_cmd, 10)
+        self.create_subscription(
+            Float64MultiArray, "/arm/joint_target", self.on_arm_target, 10)
+        self.create_service(SetArmPose, "/arm/set_pose", self.on_set_arm_pose)
+        self.create_service(CaptureWrist, "/wrist/capture", self.on_capture_wrist)
+
+        self.tf_broadcaster = TransformBroadcaster(self)
+        self.static_broadcaster = StaticTransformBroadcaster(self)
+        self.static_broadcaster.sendTransform(
+            [static_transform(parent, child, xyz, rpy)
+             for parent, child, xyz, rpy in STATIC_TRANSFORMS])
+
+    def attach_viewer(self, viewer):
+        self.viewer = viewer
+
+    def sync_viewer(self):
+        # The arm service blocks the main loop, so the viewer is refreshed here
+        # as well to keep the intermediate motion visible.
+        if self.viewer is not None:
+            self.viewer.sync()
+
+    def on_cmd(self, message):
+        self.cmd = (message.linear.x, message.angular.z)
+        self.cmd_time = time.monotonic()
+
+    def request_capture_key(self):
+        # Set by the MuJoCo window's key callback (C), polled by the main loop.
+        self.key_capture_requested = True
+
+    def poll_capture_key(self):
+        if not self.key_capture_requested:
+            return
+        self.key_capture_requested = False
+        self.capture_request_pub.publish(Empty())
+
+    def on_arm_target(self, message):
+        """Stream absolute joint targets, e.g. from the manual slider panel."""
+        target = np.asarray(message.data, dtype=float)
+        if target.shape != (6,) or not np.all(np.isfinite(target)):
+            self.get_logger().warn("机械臂目标需要 6 个有限关节角")
+            return
+        low = self.model.actuator_ctrlrange[self.arm_actuators, 0]
+        high = self.model.actuator_ctrlrange[self.arm_actuators, 1]
+        self.data.ctrl[self.arm_actuators] = np.clip(target, low, high)
+
+    def drive(self):
+        linear, angular = self.cmd
+        if time.monotonic() - self.cmd_time > CMD_TIMEOUT:
+            linear, angular = 0.0, 0.0
+        left = (linear - angular * WHEEL_TRACK / 2) / WHEEL_RADIUS
+        right = (linear + angular * WHEEL_TRACK / 2) / WHEEL_RADIUS
+        self.data.ctrl[self.left_actuator] = np.clip(left, -MAX_WHEEL_SPEED, MAX_WHEEL_SPEED)
+        self.data.ctrl[self.right_actuator] = np.clip(right, -MAX_WHEEL_SPEED, MAX_WHEEL_SPEED)
+
+    def arm_positions(self):
+        return np.array([self.data.qpos[self.model.jnt_qposadr[joint]]
+                         for joint in self.arm_joints])
+
+    def render_wrist(self):
+        if self.renderer is None:
+            self.renderer = mujoco.Renderer(self.model, height=480, width=640)
+        self.renderer.update_scene(self.data, camera=WRIST_CAMERA)
+        return self.renderer.render()
+
+    def publish_wrist(self, stamp):
+        """Stream the wrist camera so the manual workflow can preview it."""
+        if self.wrist_stream_period <= 0.0:
+            return
+        if self.data.time - self.last_wrist_publish < self.wrist_stream_period:
+            return
+        try:
+            pixels = self.render_wrist()
+        except Exception as error:  # Renderer may be unavailable without a GL context.
+            self.wrist_stream_period = 0.0
+            self.get_logger().error(f"腕部图像流已停止：{error}")
+            return
+        self.last_wrist_publish = self.data.time
+        image = Image()
+        image.header.stamp = stamp
+        image.header.frame_id = WRIST_CAMERA
+        image.height, image.width = pixels.shape[:2]
+        image.encoding = "rgb8"
+        image.is_bigendian = 0
+        image.step = image.width * 3
+        image.data = pixels.tobytes()
+        self.wrist_pub.publish(image)
+
+    def on_set_arm_pose(self, request, response):
+        target = np.asarray(request.positions, dtype=float)
+        response.success = False
+        if target.shape != (6,) or not np.all(np.isfinite(target)):
+            response.message = "需要 6 个有限关节角"
+            return response
+        low = self.model.actuator_ctrlrange[self.arm_actuators, 0]
+        high = self.model.actuator_ctrlrange[self.arm_actuators, 1]
+        if np.any(target < low) or np.any(target > high):
+            response.message = "目标超出关节限位"
+            return response
+
+        timeout = min(max(float(request.timeout), 0.5), 10.0)
+        self.cmd = (0.0, 0.0)
+        self.cmd_time = time.monotonic()
+        self.data.ctrl[self.left_actuator] = 0.0
+        self.data.ctrl[self.right_actuator] = 0.0
+        if self.arm_max_speed <= 0.0:
+            self.data.ctrl[self.arm_actuators] = target
+
+        cycle = 0.02
+        steps = max(1, round(cycle / self.model.opt.timestep))
+        deadline = time.monotonic() + timeout
+        next_wall = time.perf_counter()
+        tick = 0
+        settled = 0
+        error = float(np.abs(self.arm_positions() - target).max())
+        while time.monotonic() < deadline:
+            if self.arm_max_speed > 0.0:
+                current = self.data.ctrl[self.arm_actuators]
+                step = self.arm_max_speed * cycle
+                self.data.ctrl[self.arm_actuators] = current + np.clip(
+                    target - current, -step, step)
+            for _ in range(steps):
+                mujoco.mj_step(self.model, self.data)
+            self.publish(sim_stamp(self.data.time), with_scan=(tick % 5 == 0),
+                         with_cloud=(tick % 10 == 0))
+            self.sync_viewer()
+            tick += 1
+            error = float(np.abs(self.arm_positions() - target).max())
+            settled = settled + 1 if error < ARM_TOLERANCE else 0
+            if settled >= 3:
+                break
+            next_wall += cycle
+            delay = next_wall - time.perf_counter()
+            if delay > 0:
+                time.sleep(delay)
+            else:
+                next_wall = time.perf_counter()
+
+        response.success = bool(error < ARM_TOLERANCE)
+        response.message = f"关节误差 {error:.3f} rad"
+        if not response.success:
+            self.get_logger().warn(f"机械臂未到位：{response.message}")
+        return response
+
+    def on_capture_wrist(self, request, response):
+        response.success = False
+        try:
+            pixels = self.render_wrist()
+            stamp = sim_stamp(self.data.time)
+            station_dir = self.records_dir / safe_name(request.station)
+            if request.folder:
+                station_dir = station_dir / safe_name(request.folder)
+            name = (f"{int(self.data.time * 1e9):012d}_"
+                    f"{safe_name(request.view)}.png")
+            station_dir.mkdir(parents=True, exist_ok=True)
+            path = station_dir / name
+            write_png(path, pixels)
+
+            rotation = self.data.cam_xmat[self.wrist_camera].reshape(3, 3)
+            w, x, y, z = mat_to_quat(rotation)
+            position = self.data.cam_xpos[self.wrist_camera]
+            pose = PoseStamped()
+            pose.header.stamp = stamp
+            pose.header.frame_id = "odom"
+            pose.pose.position.x = float(position[0])
+            pose.pose.position.y = float(position[1])
+            pose.pose.position.z = float(position[2])
+            pose.pose.orientation.x = float(x)
+            pose.pose.orientation.y = float(y)
+            pose.pose.orientation.z = float(z)
+            pose.pose.orientation.w = float(w)
+
+            path.with_suffix(".yaml").write_text(
+                f"station: {request.station}\n"
+                f"view: {request.view}\n"
+                f"sim_time: {self.data.time:.3f}\n"
+                f"image: {path.name}\n"
+                "frame_id: odom\n"
+                f"position: [{position[0]:.4f}, {position[1]:.4f}, {position[2]:.4f}]\n"
+                f"orientation: [{x:.4f}, {y:.4f}, {z:.4f}, {w:.4f}]\n"
+                "joints: ["
+                + ", ".join(f"{value:.4f}" for value in self.arm_positions())
+                + "]\n",
+                encoding="utf-8")
+
+            response.success = True
+            response.message = "已保存腕部图像"
+            response.image_path = str(path)
+            response.camera_pose = pose
+            self.get_logger().info(
+                f"腕部图像 → {path}（站点 {request.station}/{request.view}）")
+        except Exception as error:  # Renderer may be unavailable without a GL context.
+            response.message = f"拍照失败：{error}"
+            self.get_logger().error(response.message)
+        return response
+
+    def wheel_odometry(self):
+        """Dead-reckon /odom from noisy wheel speeds.
+
+        The first call seeds the pose from ground truth, so the odom frame starts
+        aligned with map. Slip and additive noise make it drift; ICP keeps
+        publishing the map -> odom correction.
+        """
+        truth = sensor(self.model, self.data, "base_link_position")
+        truth_yaw = quat_to_yaw(*sensor(self.model, self.data, "base_link_orientation"))
+        if self.odom_x is None:
+            self.odom_x = float(truth[0])
+            self.odom_y = float(truth[1])
+            self.odom_yaw = float(truth_yaw)
+            self.last_odom_time = self.data.time
+            return self.odom_x, self.odom_y, self.odom_yaw, 0.0, 0.0
+
+        dt = min(max(self.data.time - self.last_odom_time, 0.0), 0.1)
+        self.last_odom_time = self.data.time
+        left = float(self.data.qvel[self.left_wheel_dof])
+        right = float(self.data.qvel[self.right_wheel_dof])
+        left = left * (1.0 + self.wheel_slip) + self.odom_rng.normal(
+            0.0, self.wheel_noise_std)
+        right = right * (1.0 + self.wheel_slip) + self.odom_rng.normal(
+            0.0, self.wheel_noise_std)
+        linear = 0.5 * WHEEL_RADIUS * (left + right)
+        angular = WHEEL_RADIUS * (right - left) / WHEEL_TRACK
+        heading = self.odom_yaw + 0.5 * angular * dt
+        self.odom_x += linear * math.cos(heading) * dt
+        self.odom_y += linear * math.sin(heading) * dt
+        self.odom_yaw = math.atan2(
+            math.sin(self.odom_yaw + angular * dt),
+            math.cos(self.odom_yaw + angular * dt))
+        return self.odom_x, self.odom_y, self.odom_yaw, linear, angular
+
+    def publish(self, stamp, with_scan, with_cloud=False):
+        orientation = sensor(self.model, self.data, "base_link_orientation")
+        if self.odom_source == "wheel":
+            pose_x, pose_y, yaw, body_vx, omega = self.wheel_odometry()
+            body_vy = 0.0
+        else:
+            position = sensor(self.model, self.data, "base_link_position")
+            linear_velocity = sensor(self.model, self.data, "base_link_linear_velocity")
+            angular_velocity = sensor(self.model, self.data, "base_link_angular_velocity")
+            pose_x, pose_y = float(position[0]), float(position[1])
+            yaw = quat_to_yaw(*orientation)
+            cos_yaw, sin_yaw = math.cos(yaw), math.sin(yaw)
+            body_vx = cos_yaw * linear_velocity[0] + sin_yaw * linear_velocity[1]
+            body_vy = -sin_yaw * linear_velocity[0] + cos_yaw * linear_velocity[1]
+            omega = float(angular_velocity[2])
+
+        odom = Odometry()
+        odom.header.stamp = stamp
+        odom.header.frame_id = "odom"
+        odom.child_frame_id = "base_footprint"
+        odom.pose.pose.position.x = float(pose_x)
+        odom.pose.pose.position.y = float(pose_y)
+        odom.pose.pose.orientation.z = math.sin(yaw / 2)
+        odom.pose.pose.orientation.w = math.cos(yaw / 2)
+        odom.twist.twist.linear.x = float(body_vx)
+        odom.twist.twist.linear.y = float(body_vy)
+        odom.twist.twist.angular.z = float(omega)
+        self.odom_pub.publish(odom)
+
+        transform = TransformStamped()
+        transform.header.stamp = stamp
+        transform.header.frame_id = "odom"
+        transform.child_frame_id = "base_footprint"
+        transform.transform.translation.x = odom.pose.pose.position.x
+        transform.transform.translation.y = odom.pose.pose.position.y
+        transform.transform.rotation = odom.pose.pose.orientation
+        self.tf_broadcaster.sendTransform(transform)
+
+        imu_orientation = quat_mul(tuple(orientation), self.imu_mount)
+        imu = Imu()
+        imu.header.stamp = stamp
+        imu.header.frame_id = "imu_link"
+        imu.orientation.x = float(imu_orientation[1])
+        imu.orientation.y = float(imu_orientation[2])
+        imu.orientation.z = float(imu_orientation[3])
+        imu.orientation.w = float(imu_orientation[0])
+        gyro = sensor(self.model, self.data, "imu_angular_velocity")
+        accel = sensor(self.model, self.data, "imu_linear_acceleration")
+        imu.angular_velocity.x, imu.angular_velocity.y, imu.angular_velocity.z = (
+            float(gyro[0]), float(gyro[1]), float(gyro[2]))
+        imu.linear_acceleration.x, imu.linear_acceleration.y, imu.linear_acceleration.z = (
+            float(accel[0]), float(accel[1]), float(accel[2]))
+        self.imu_pub.publish(imu)
+
+        joints = JointState()
+        joints.header.stamp = stamp
+        joints.name = list(JOINT_NAMES)
+        joints.position = [float(self.data.qpos[self.model.jnt_qposadr[joint]])
+                           for joint in self.joints]
+        joints.velocity = [float(self.data.qvel[self.model.jnt_dofadr[joint]])
+                           for joint in self.joints]
+        self.joint_pub.publish(joints)
+
+        if self.publish_clock:
+            clock = Clock()
+            clock.clock = stamp
+            self.clock_pub.publish(clock)
+
+        if with_scan:
+            ranges, increment = ray_scan(
+                self.model, self.data, self.lidar_site,
+                self.scan_beams, self.max_range, self.robot_bodies)
+            scan = LaserScan()
+            scan.header.stamp = stamp
+            scan.header.frame_id = "lidar_link"
+            scan.angle_min = -math.pi
+            scan.angle_max = -math.pi + (self.scan_beams - 1) * increment
+            scan.angle_increment = increment
+            scan.range_min = 0.05
+            scan.range_max = self.max_range
+            scan.ranges = ranges.tolist()
+            self.scan_pub.publish(scan)
+
+        if with_cloud:
+            points = lidar3d.point_cloud(
+                self.model, self.data, self.lidar_site, self.robot_bodies,
+                self.cloud_directions, self.cloud_range, min_range=0.2)
+            header = Header()
+            header.stamp = stamp
+            header.frame_id = "lidar_link"
+            self.cloud_pub.publish(
+                point_cloud2.create_cloud_xyz32(header, points.astype(np.float32)))
+
+        self.publish_wrist(stamp)
+
+
+def static_transform(parent, child, xyz, rpy):
+    transform = TransformStamped()
+    transform.header.frame_id = parent
+    transform.child_frame_id = child
+    transform.transform.translation.x = xyz[0]
+    transform.transform.translation.y = xyz[1]
+    transform.transform.translation.z = xyz[2]
+    w, x, y, z = rpy_to_quat(*rpy)
+    transform.transform.rotation.x = x
+    transform.transform.rotation.y = y
+    transform.transform.rotation.z = z
+    transform.transform.rotation.w = w
+    return transform
+
+
+def sim_stamp(seconds):
+    return rclpy.time.Time(nanoseconds=int(seconds * 1e9)).to_msg()
+
+
+def main():
+    parser = argparse.ArgumentParser(description="MuJoCo 巡检机器人 ROS 2 桥接")
+    parser.add_argument("--viewer", action="store_true", help="同时打开 MuJoCo 交互窗口")
+    parser.add_argument("--duration", type=float, metavar="S",
+                        help="无窗口运行 S 秒仿真时间后退出")
+    parser.add_argument("--scan-beams", type=int, default=360)
+    parser.add_argument("--max-range", type=float, default=12.0)
+    args, _ = parser.parse_known_args()
+
+    rclpy.init()
+    model = mujoco.MjModel.from_xml_string(scene_xml())
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+
+    node = InspectionBridge(model, data, args)
+    viewer = None
+    if args.viewer:
+        # The viewer is a submodule, so `import mujoco` alone does not expose it.
+        from mujoco import viewer as mujoco_viewer
+
+        def on_key(keycode):
+            # Simulate owns the usual shortcuts; C is free for manual capture.
+            if keycode in (ord("c"), ord("C")):
+                node.request_capture_key()
+
+        viewer = mujoco_viewer.launch_passive(model, data, key_callback=on_key)
+        node.attach_viewer(viewer)
+        node.get_logger().info(
+            "MuJoCo 窗口：Control 滑动条控制机械臂，按 C 拍照")
+    cycle = 0.02
+    steps = max(1, round(cycle / model.opt.timestep))
+    next_wall = time.perf_counter()
+    tick = 0
+
+    try:
+        while rclpy.ok():
+            if args.duration is not None and data.time >= args.duration:
+                break
+            if viewer is not None and not viewer.is_running():
+                break
+            now = time.perf_counter()
+            if now < next_wall:
+                time.sleep(next_wall - now)
+                now = time.perf_counter()
+            if now - next_wall > 0.25:
+                next_wall = now
+            next_wall += cycle
+
+            node.drive()
+            for _ in range(steps):
+                mujoco.mj_step(model, data)
+            rclpy.spin_once(node, timeout_sec=0)
+            node.poll_capture_key()
+            node.publish(sim_stamp(data.time), with_scan=(tick % 5 == 0),
+                         with_cloud=(tick % 10 == 0))
+            node.sync_viewer()
+            tick += 1
+    finally:
+        if viewer is not None:
+            viewer.close()
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()

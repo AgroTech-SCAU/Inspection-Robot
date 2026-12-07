@@ -1,0 +1,32 @@
+<?xml version="1.0"?>
+<root main_tree_to_execute="SingleStation">
+  <BehaviorTree ID="SingleStation">
+    <Fallback name="MissionWithRecovery">
+      <Sequence name="InspectStation">
+        <CheckStation station="{station}"/>
+        <RetryUntilSuccessful num_attempts="3">
+          <NavigateToPose goal="{goal}" server_name="navigate_to_pose"/>
+        </RetryUntilSuccessful>
+        <WaitUntilStopped timeout="5.0" max_linear="0.02" max_angular="0.05"/>
+        <Timeout msec="10000">
+          <SetArmPose pose="{inspect_pose}" timeout="6.0" server_timeout="9000"
+                      service_name="/arm/set_pose"/>
+        </Timeout>
+        <CaptureWrist station="{station}" view="front" image_path="{image_path}"
+                      server_timeout="5000" service_name="/wrist/capture"/>
+        <Timeout msec="10000">
+          <RetractArm pose="{home_pose}" timeout="6.0" server_timeout="9000"
+                      service_name="/arm/set_pose"/>
+        </Timeout>
+        <RetryUntilSuccessful num_attempts="3">
+          <NavigateToPose goal="{home_goal}" server_name="navigate_to_pose"/>
+        </RetryUntilSuccessful>
+      </Sequence>
+      <Sequence name="AbortAndStow">
+        <RetractArm pose="{home_pose}" timeout="6.0" server_timeout="9000"
+                    service_name="/arm/set_pose"/>
+        <AlwaysFailure/>
+      </Sequence>
+    </Fallback>
+  </BehaviorTree>
+</root>

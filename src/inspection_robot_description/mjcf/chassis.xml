@@ -42,7 +42,8 @@
         <body name="lidar_mount_link" pos="0.158123576 0 0.103682277" quat="0.99357186 0 0.11320321 0">
           <geom name="lidar_housing_visual" class="chassis_visual" mesh="mid360_mesh" material="mid360_housing"/>
           <geom name="lidar_collision" class="chassis_proxy" type="cylinder" size="0.036 0.032" pos="-0.005 0 -0.010"/>
-          <site name="lidar_mount" size="0.006" group="3"/>
+          <site name="lidar_link" size="0.012" group="3"/>
+          <site name="imu_link" size="0.006" group="3"/>
         </body>
       </body>
 

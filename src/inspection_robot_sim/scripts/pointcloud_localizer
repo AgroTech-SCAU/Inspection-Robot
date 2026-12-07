@@ -1,0 +1,255 @@
+#!/usr/bin/env python3
+"""ICP localization against the prior 3D point-cloud map.
+
+The node aligns every incoming ``/points`` cloud with ``maps/room_3d.npz`` and
+publishes the resulting ``map -> odom`` transform. Odometry still supplies the
+prediction, so ICP only has to remove the accumulated drift in SE(2); Nav2 keeps
+planning on the 2D costmaps.
+"""
+
+import math
+
+import numpy as np
+import rclpy
+from geometry_msgs.msg import TransformStamped
+from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
+from sensor_msgs.msg import PointCloud2
+from sensor_msgs_py import point_cloud2
+from std_msgs.msg import Float32, Header
+from tf2_ros import (Buffer, ConnectivityException, ExtrapolationException,
+                     LookupException, TransformBroadcaster, TransformListener)
+
+MIN_HEIGHT = 0.10
+MAX_HEIGHT = 2.60
+HALF_X = 4.2
+HALF_Y = 3.0
+
+
+def yaw_matrix(x, y, yaw):
+    """2D rigid transform stored as a 3 x 3 matrix."""
+    cos, sin = math.cos(yaw), math.sin(yaw)
+    return np.array([[cos, -sin, x], [sin, cos, y], [0.0, 0.0, 1.0]])
+
+
+def compose(first, second):
+    out = np.eye(3)
+    out[:2, :2] = first[:2, :2] @ second[:2, :2]
+    out[:2, 2] = first[:2, :2] @ second[:2, 2] + first[:2, 2]
+    return out
+
+
+def planar_homogeneous(transform):
+    homogeneous = np.eye(4)
+    homogeneous[:2, :2] = transform[:2, :2]
+    homogeneous[:2, 3] = transform[:2, 2]
+    return homogeneous
+
+
+def quaternion_matrix(quaternion):
+    x, y, z, w = quaternion
+    return np.array([
+        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+    ])
+
+
+def transform_message(transform):
+    """4 x 4 matrix for a TF message."""
+    matrix = np.eye(4)
+    rotation = transform.transform.rotation
+    matrix[:3, :3] = quaternion_matrix((rotation.x, rotation.y, rotation.z, rotation.w))
+    translation = transform.transform.translation
+    matrix[:3, 3] = (translation.x, translation.y, translation.z)
+    return matrix
+
+
+def downsample(points, voxel):
+    keys = np.floor(points / voxel).astype(np.int32)
+    _, inverse = np.unique(keys, axis=0, return_inverse=True)
+    counts = np.bincount(inverse)
+    averaged = np.stack(
+        [np.bincount(inverse, weights=points[:, axis]) for axis in range(3)], axis=1)
+    return (averaged / counts[:, None]).astype(np.float32)
+
+
+def rotation_yaw(matrix):
+    return math.atan2(matrix[1, 0], matrix[0, 0])
+
+
+class PointCloudLocalizer(Node):
+    def __init__(self):
+        super().__init__("pointcloud_localizer")
+        self.declare_parameter("map_file", "")
+        self.declare_parameter("map_frame", "map")
+        self.declare_parameter("odom_frame", "odom")
+        self.declare_parameter("cloud_topic", "/points")
+        self.declare_parameter("max_correspondence_distance", 0.4)
+        self.declare_parameter("max_iterations", 30)
+        self.declare_parameter("min_inliers", 100)
+        self.declare_parameter("fitness_threshold", 0.12)
+        self.declare_parameter("max_correction_xy", 0.5)
+        self.declare_parameter("max_correction_yaw", 0.5)
+        self.declare_parameter("initial_x", 0.0)
+        self.declare_parameter("initial_y", 0.0)
+        self.declare_parameter("initial_yaw", 0.0)
+
+        self.map_frame = self.get_parameter("map_frame").value
+        self.odom_frame = self.get_parameter("odom_frame").value
+        self.max_distance = float(self.get_parameter("max_correspondence_distance").value)
+        self.max_iterations = int(self.get_parameter("max_iterations").value)
+        self.min_inliers = int(self.get_parameter("min_inliers").value)
+        self.fitness_threshold = float(self.get_parameter("fitness_threshold").value)
+        self.max_correction_xy = float(self.get_parameter("max_correction_xy").value)
+        self.max_correction_yaw = float(self.get_parameter("max_correction_yaw").value)
+
+        map_file = self.get_parameter("map_file").value
+        if not map_file:
+            raise RuntimeError("pointcloud_localizer 需要 map_file 参数")
+        with np.load(map_file) as data:
+            self.map_points = np.asarray(data["points"], dtype=np.float32)
+        if len(self.map_points) < 3:
+            raise RuntimeError(f"先验点云地图为空：{map_file}")
+        self.map_xy = np.ascontiguousarray(self.map_points[:, :2], dtype=np.float64)
+        from scipy.spatial import cKDTree
+        self.tree = cKDTree(self.map_xy)
+
+        self.map_to_odom = yaw_matrix(
+            float(self.get_parameter("initial_x").value),
+            float(self.get_parameter("initial_y").value),
+            float(self.get_parameter("initial_yaw").value))
+        self.last_fitness = float("inf")
+        self.last_inliers = 0
+
+        self.tf_buffer = Buffer()
+        self.tf_listener = TransformListener(self.tf_buffer, self)
+        self.tf_broadcaster = TransformBroadcaster(self)
+
+        self.create_subscription(PointCloud2, self.get_parameter("cloud_topic").value,
+                                 self.on_cloud, qos_profile_sensor_data)
+        self.fitness_pub = self.create_publisher(Float32, "/localization/fitness", 10)
+        self.prior_pub = self.create_publisher(
+            PointCloud2, "/prior_map",
+            QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                       durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        header = Header()
+        header.stamp = self.get_clock().now().to_msg()
+        header.frame_id = self.map_frame
+        self.prior_pub.publish(
+            point_cloud2.create_cloud_xyz32(header, self.map_points))
+        self.create_timer(0.05, self.publish_transform)
+        self.get_logger().info(
+            f"ICP 定位就绪：{len(self.map_points)} 个先验点，地图 {map_file}")
+
+    def on_cloud(self, message):
+        try:
+            odom_lidar = self.tf_buffer.lookup_transform(
+                self.odom_frame, message.header.frame_id, rclpy.time.Time())
+        except (LookupException, ConnectivityException, ExtrapolationException):
+            self.get_logger().warn("等待 odom -> lidar_link 变换，跳过该帧",
+                                   throttle_duration_sec=2.0)
+            return
+
+        points = point_cloud2.read_points_numpy(
+            message, field_names=("x", "y", "z"), skip_nans=True)
+        if points.shape[0] < self.min_inliers:
+            return
+        points = downsample(np.asarray(points, dtype=np.float32), 0.06)
+
+        predicted = planar_homogeneous(self.map_to_odom) @ transform_message(odom_lidar)
+        world = points @ predicted[:3, :3].T + predicted[:3, 3]
+        keep = ((world[:, 2] >= MIN_HEIGHT) & (world[:, 2] <= MAX_HEIGHT) &
+                (np.abs(world[:, 0]) <= HALF_X) & (np.abs(world[:, 1]) <= HALF_Y))
+        source = world[keep, :2].astype(np.float64)
+        if source.shape[0] < self.min_inliers:
+            return
+
+        result = self.icp(source)
+        if result is None:
+            return
+        delta, fitness, inliers = result
+        step = float(np.linalg.norm(delta[:2, 2]))
+        yaw = rotation_yaw(delta)
+        if (fitness > self.fitness_threshold or inliers < self.min_inliers or
+                step > self.max_correction_xy or abs(yaw) > self.max_correction_yaw):
+            self.get_logger().warn(
+                f"ICP 结果被拒绝：fitness {fitness:.3f} m、{inliers} 个内点、"
+                f"修正 {step:.2f} m / {math.degrees(yaw):.1f}°",
+                throttle_duration_sec=2.0)
+            return
+
+        self.map_to_odom = compose(delta, self.map_to_odom)
+        self.last_fitness = fitness
+        self.last_inliers = inliers
+        self.fitness_pub.publish(Float32(data=fitness))
+        self.publish_transform()
+        self.get_logger().info(
+            f"ICP：fitness {fitness:.3f} m，{inliers} 个内点，"
+            f"修正 {step:.3f} m / {math.degrees(yaw):.2f}°",
+            throttle_duration_sec=2.0)
+
+    def icp(self, source):
+        """Point-to-point ICP restricted to planar (x, y, yaw) motion."""
+        transform = np.eye(3)
+        moved = source
+        inliers = 0
+        for _ in range(self.max_iterations):
+            distances, indices = self.tree.query(
+                moved, k=1, distance_upper_bound=self.max_distance)
+            valid = np.isfinite(distances)
+            inliers = int(valid.sum())
+            if inliers < self.min_inliers:
+                return None
+            near = moved[valid]
+            target = self.map_xy[indices[valid]]
+            source_mean = near.mean(axis=0)
+            target_mean = target.mean(axis=0)
+            covariance = (near - source_mean).T @ (target - target_mean)
+            u, _, vt = np.linalg.svd(covariance)
+            rotation = vt.T @ u.T
+            if np.linalg.det(rotation) < 0:
+                vt[-1, :] *= -1
+                rotation = vt.T @ u.T
+            translation = target_mean - rotation @ source_mean
+            delta = np.eye(3)
+            delta[:2, :2] = rotation
+            delta[:2, 2] = translation
+            moved = moved @ rotation.T + translation
+            transform = compose(delta, transform)
+            if (np.linalg.norm(translation) < 1e-3 and
+                    abs(rotation_yaw(delta)) < 1e-3):
+                break
+
+        distances, _ = self.tree.query(moved, k=1,
+                                       distance_upper_bound=self.max_distance)
+        valid = np.isfinite(distances)
+        if valid.sum() < self.min_inliers:
+            return None
+        return transform, float(distances[valid].mean()), int(valid.sum())
+
+    def publish_transform(self):
+        transform = TransformStamped()
+        transform.header.stamp = self.get_clock().now().to_msg()
+        transform.header.frame_id = self.map_frame
+        transform.child_frame_id = self.odom_frame
+        transform.transform.translation.x = float(self.map_to_odom[0, 2])
+        transform.transform.translation.y = float(self.map_to_odom[1, 2])
+        yaw = rotation_yaw(self.map_to_odom)
+        transform.transform.rotation.z = math.sin(yaw / 2)
+        transform.transform.rotation.w = math.cos(yaw / 2)
+        self.tf_broadcaster.sendTransform(transform)
+
+
+def main():
+    rclpy.init()
+    node = PointCloudLocalizer()
+    try:
+        rclpy.spin(node)
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,12 @@
+# Run the fixed three-view inspection after the chassis has stopped.
+# view_names and arm_poses must both describe exactly three views; arm_poses
+# stores three groups of six joint angles in row-major order.
+string station
+string[] view_names
+float64[] arm_poses
+---
+bool success
+string message
+bool[] captured
+string[] image_paths
+geometry_msgs/PoseStamped[] camera_poses
