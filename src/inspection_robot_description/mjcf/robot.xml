@@ -3,4 +3,5 @@
   <include file="arm_assets.xml"/>
   <include file="chassis.xml"/>
   <include file="arm_actuators.xml"/>
+  <include file="sensors.xml"/>
 </mujoco>

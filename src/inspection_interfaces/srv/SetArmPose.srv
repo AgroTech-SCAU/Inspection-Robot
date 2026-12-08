@@ -1,0 +1,6 @@
+# Move the six arm joints and report only after they have settled
+float64[6] positions
+float64 timeout
+---
+bool success
+string message

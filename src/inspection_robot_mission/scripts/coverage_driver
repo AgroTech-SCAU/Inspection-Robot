@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+"""Drive the robot across the whole known room in a boustrophedon pattern
+
+Waypoints come from the free cells of the 2D occupancy map, so the route only
+covers space the chassis actually fits into. Each waypoint is sent to Nav2 as a
+separate ``NavigateToPose`` goal: a leg that cannot be completed is cancelled
+after ``waypoint_timeout`` seconds and skipped, so one blocked corner cannot
+stall the whole sweep
+"""
+
+import math
+from pathlib import Path
+
+import numpy as np
+import rclpy
+from action_msgs.msg import GoalStatus
+from geometry_msgs.msg import PoseStamped
+from nav2_msgs.action import NavigateToPose
+from nav_msgs.msg import Path as RosPath
+from rclpy.action import ActionClient
+from rclpy.duration import Duration
+from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from scipy import ndimage
+
+FREE = 250
+
+
+def read_pgm(path):
+    """Read the binary P5 occupancy map written by generate_static_map.py"""
+    raw = path.read_bytes()
+    tokens = []
+    index = 0
+    while len(tokens) < 4:
+        while raw[index:index + 1].isspace():
+            index += 1
+        start = index
+        while not raw[index:index + 1].isspace():
+            index += 1
+        tokens.append(raw[start:index])
+    index += 1
+    width, height = int(tokens[1]), int(tokens[2])
+    pixels = np.frombuffer(raw, dtype=np.uint8, count=width * height, offset=index)
+    return pixels.reshape(height, width)
+
+
+def read_map_meta(map_yaml):
+    """Read resolution, origin and image from the map YAML we generate"""
+    resolution = None
+    origin = None
+    image = None
+    for line in map_yaml.read_text(encoding="utf-8").splitlines():
+        line = line.split("#", 1)[0].strip()
+        if line.startswith("resolution:"):
+            resolution = float(line.split(":", 1)[1])
+        elif line.startswith("origin:"):
+            values = line.split("[", 1)[1].rstrip("]").split(",")
+            origin = (float(values[0]), float(values[1]))
+        elif line.startswith("image:"):
+            image = line.split(":", 1)[1].strip()
+    if resolution is None or origin is None or image is None:
+        raise RuntimeError(f"地图 YAML 缺少 resolution/origin/image：{map_yaml}")
+    return resolution, origin, image
+
+
+def sample_cells(first, last, step):
+    """Evenly spaced cell indices from first to last, never wider than step"""
+    count = max(1, round((last - first) / step) + 1)
+    return np.linspace(first, last, count).round().astype(int).tolist()
+
+
+def build_waypoints(pgm_path, resolution, origin_x, origin_y, spacing, clearance):
+    """Serpentine (x, y) list covering every cell the footprint can reach"""
+    pixels = read_pgm(pgm_path)
+    grid = pixels >= FREE
+    distance = ndimage.distance_transform_edt(grid) * resolution
+    usable = grid & (distance >= clearance)
+    height, _ = pixels.shape
+
+    step = max(1, round(spacing / resolution))
+    usable_rows = [row for row in range(height) if usable[row].any()]
+    if not usable_rows:
+        return []
+
+    waypoints = []
+    row_index = 0
+    for row in sample_cells(usable_rows[0], usable_rows[-1], step):
+        usable_columns = np.nonzero(usable[row])[0]
+        if len(usable_columns) == 0:
+            continue
+        # Spread each row between its own first and last reachable cells so both
+        # side walls are covered regardless of where a global grid would fall
+        columns = [column for column in
+                   sample_cells(usable_columns[0], usable_columns[-1], step)
+                   if usable[row, column]]
+        y = origin_y + (height - row - 0.5) * resolution
+        row_waypoints = [(origin_x + (column + 0.5) * resolution, y)
+                         for column in columns]
+        if row_index % 2:
+            row_waypoints.reverse()
+        row_index += 1
+        waypoints.extend(row_waypoints)
+    return waypoints
+
+
+class CoverageDriver(Node):
+    def __init__(self):
+        super().__init__("coverage_driver")
+        self.declare_parameter("map_yaml", "")
+        self.declare_parameter("spacing", 0.9)
+        # 0.7 m leaves the footprint edge inside the inflation layer, where RPP
+        # reports a collision before the robot can even settle on the waypoint
+        self.declare_parameter("clearance", 0.9)
+        # U-turn legs and the narrow north row occasionally exceed 30 s; 45 s
+        # avoids skipping a point just because the controller was still settling
+        self.declare_parameter("waypoint_timeout", 45.0)
+        self.declare_parameter("retry_missed", True)
+        self.declare_parameter("return_home", True)
+        self.declare_parameter("home_x", 0.0)
+        self.declare_parameter("home_y", 0.0)
+
+        map_yaml = Path(self.get_parameter("map_yaml").value).expanduser()
+        if not map_yaml.is_file():
+            raise RuntimeError(f"找不到二维地图：{map_yaml}")
+        resolution, (origin_x, origin_y), image_name = read_map_meta(map_yaml)
+        image = (map_yaml.parent / image_name).resolve()
+
+        self.waypoints = build_waypoints(
+            image, resolution, origin_x, origin_y,
+            float(self.get_parameter("spacing").value),
+            float(self.get_parameter("clearance").value))
+        if not self.waypoints:
+            raise RuntimeError("地图里没有可覆盖的自由区域")
+        self.start = (float(self.get_parameter("home_x").value),
+                      float(self.get_parameter("home_y").value))
+        if bool(self.get_parameter("return_home").value):
+            self.waypoints.append(self.start)
+
+        self.timeout = float(self.get_parameter("waypoint_timeout").value)
+        self.retry_missed = bool(self.get_parameter("retry_missed").value)
+        self.poses = self.build_poses()
+        self.publish_route()
+        self.get_logger().info(
+            f"全屋覆盖路线：{len(self.poses)} 个途经点，"
+            f"间距 {self.get_parameter('spacing').value} m，"
+            f"净空 {self.get_parameter('clearance').value} m")
+
+        self.client = ActionClient(self, NavigateToPose, "navigate_to_pose")
+        self.route = list(range(len(self.poses)))
+        self.route_pos = 0
+        self.target = None
+        self.missed = []
+        self.retried = False
+        self.finished = False
+        self.pending = None
+        self.goal_handle = None
+        self.result = None
+        self.deadline = None
+        self.create_timer(0.2, self.tick)
+
+    def build_poses(self):
+        """Heading at each waypoint follows the incoming leg
+
+        Coverage ignores the final heading (see coverage.launch.py), but a
+        plausible orientation keeps the path smoother
+        """
+        poses = []
+        previous = self.start
+        for x, y in self.waypoints:
+            yaw = math.atan2(y - previous[1], x - previous[0])
+            poses.append((x, y, yaw))
+            previous = (x, y)
+        return poses
+
+    def publish_route(self):
+        publisher = self.create_publisher(
+            RosPath, "/coverage_path",
+            QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                       durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        path = RosPath()
+        path.header.frame_id = "map"
+        path.header.stamp = self.get_clock().now().to_msg()
+        for x, y, yaw in self.poses:
+            pose = PoseStamped()
+            pose.header = path.header
+            pose.pose.position.x = x
+            pose.pose.position.y = y
+            pose.pose.orientation.z = math.sin(yaw / 2)
+            pose.pose.orientation.w = math.cos(yaw / 2)
+            path.poses.append(pose)
+        publisher.publish(path)
+
+    def tick(self):
+        if self.finished:
+            return
+        if self.goal_handle is None and self.pending is None:
+            if self.route_pos >= len(self.route):
+                return
+            if self.client.wait_for_server(timeout_sec=0.0):
+                self.send_goal()
+            else:
+                self.get_logger().info("等待 navigate_to_pose 动作服务器",
+                                       throttle_duration_sec=2.0)
+            return
+        if self.goal_handle is not None and self.deadline is not None:
+            if self.get_clock().now() >= self.deadline:
+                self.get_logger().warn(
+                    f"途经点 {self.target + 1} 超时，先跳过")
+                self.missed.append(self.target)
+                handle, self.goal_handle = self.goal_handle, None
+                self.result = None
+                self.deadline = None
+                self.target = None
+                handle.cancel_goal_async()
+                self.advance()
+
+    def send_goal(self):
+        self.target = self.route[self.route_pos]
+        x, y, yaw = self.poses[self.target]
+        goal = NavigateToPose.Goal()
+        goal.pose.header.frame_id = "map"
+        goal.pose.header.stamp = self.get_clock().now().to_msg()
+        goal.pose.pose.position.x = x
+        goal.pose.pose.position.y = y
+        goal.pose.pose.orientation.z = math.sin(yaw / 2)
+        goal.pose.pose.orientation.w = math.cos(yaw / 2)
+        self.get_logger().info(
+            f"前往途经点 {self.target + 1}/{len(self.poses)} "
+            f"({x:.2f}, {y:.2f})")
+        self.pending = self.client.send_goal_async(goal)
+        self.pending.add_done_callback(self.on_goal_response)
+
+    def on_goal_response(self, future):
+        self.pending = None
+        self.goal_handle = future.result()
+        if not self.goal_handle.accepted:
+            self.get_logger().error(f"途经点 {self.target + 1} 被拒绝")
+            self.missed.append(self.target)
+            self.goal_handle = None
+            self.target = None
+            self.advance()
+            return
+        self.deadline = self.get_clock().now() + Duration(seconds=self.timeout)
+        self.result = self.goal_handle.get_result_async()
+        self.result.add_done_callback(self.on_result)
+
+    def on_result(self, future):
+        if future is not self.result:
+            return
+        self.result = None
+        self.deadline = None
+        self.goal_handle = None
+        if future.result().status == GoalStatus.STATUS_SUCCEEDED:
+            self.get_logger().info(
+                f"途经点 {self.target + 1}/{len(self.poses)} 已到达")
+        else:
+            self.get_logger().warn(
+                f"途经点 {self.target + 1} 未到达，先跳过")
+            self.missed.append(self.target)
+        self.target = None
+        self.advance()
+
+    def advance(self):
+        self.route_pos += 1
+        if self.route_pos < len(self.route):
+            return
+        if self.retry_missed and not self.retried and self.missed:
+            self.retried = True
+            self.route = sorted(set(self.missed))
+            self.missed = []
+            self.route_pos = 0
+            self.get_logger().warn(
+                f"第一轮有 {len(self.route)} 个途经点未到达，重试一次："
+                f"{[index + 1 for index in self.route]}")
+            return
+        self.finished = True
+        if self.missed:
+            self.get_logger().warn(
+                f"全屋覆盖结束，{len(self.missed)} 个途经点未到达："
+                f"{[index + 1 for index in self.missed]}")
+        else:
+            self.get_logger().info("全屋覆盖结束，全部途经点已到达")
+
+
+def main():
+    rclpy.init()
+    node = CoverageDriver()
+    try:
+        rclpy.spin(node)
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()

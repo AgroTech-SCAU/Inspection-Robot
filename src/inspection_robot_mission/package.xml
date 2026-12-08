@@ -1,0 +1,31 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>inspection_robot_mission</name>
+  <version>0.1.0</version>
+  <description>BehaviorTree.CPP mission for a single-station potted plant inspection.</description>
+  <maintainer email="kaerei86@gmail.com">kaede-rei</maintainer>
+  <license>Unspecified</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend>
+  <depend>rclcpp_action</depend>
+  <depend>behaviortree_cpp_v3</depend>
+  <depend>nav2_behavior_tree</depend>
+  <depend>nav2_msgs</depend>
+  <depend>nav2_util</depend>
+  <depend>geometry_msgs</depend>
+  <depend>nav_msgs</depend>
+  <depend>inspection_interfaces</depend>
+  <depend>std_srvs</depend>
+  <depend>ament_index_cpp</depend>
+  <depend>tf2</depend>
+  <depend>tf2_ros</depend>
+  <depend>yaml-cpp</depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>inspection_robot_sim</exec_depend>
+  <exec_depend>nav2_common</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-scipy</exec_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

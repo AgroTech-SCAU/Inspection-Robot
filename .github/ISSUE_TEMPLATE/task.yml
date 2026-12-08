@@ -7,7 +7,7 @@ body:
     id: task
     attributes:
       label: 任务内容
-      description: 需要完成什么？
+      description: 需要完成什么
     validations:
       required: true
 
@@ -15,7 +15,7 @@ body:
     id: reason
     attributes:
       label: 背景 / 输入
-      description: 任务从哪里来？有哪些前置资料或依赖？
+      description: 说明任务来源及所需的前置资料或依赖
 
   - type: textarea
     id: done
