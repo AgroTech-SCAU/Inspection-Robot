@@ -7,4 +7,5 @@ string folder
 bool success
 string message
 string image_path
+# MuJoCo camera pose in the simulation world (sim_world)
 geometry_msgs/PoseStamped camera_pose

@@ -4,8 +4,11 @@
 string station
 string[] view_names
 float64[] arm_poses
+# Optional six-joint stow target, otherwise the inspector uses its home_pose
+float64[] stow_pose
 ---
 bool success
+bool arm_stowed
 string message
 bool[] captured
 string[] image_paths

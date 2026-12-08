@@ -55,7 +55,9 @@ JOINT_NAMES = ("joint1", "joint2", "joint3", "joint4", "joint5", "joint6",
 ARM_JOINTS = JOINT_NAMES[:6]
 ARM_ACTUATORS = tuple(f"arm_{name}" for name in ARM_JOINTS)
 WRIST_CAMERA = "wrist_rgb"
+SIM_WORLD_FRAME = "sim_world"
 ARM_TOLERANCE = 0.08
+ARM_STOP_VELOCITY = 0.05
 
 
 def rpy_to_quat(roll, pitch, yaw):
@@ -314,6 +316,10 @@ class InspectionBridge(Node):
         return np.array([self.data.qpos[self.model.jnt_qposadr[joint]]
                          for joint in self.arm_joints])
 
+    def arm_peak_velocity(self):
+        return max(abs(self.data.qvel[self.model.jnt_dofadr[joint]])
+                   for joint in self.arm_joints)
+
     def render_wrist(self):
         if self.renderer is None:
             self.renderer = mujoco.Renderer(self.model, height=480, width=640)
@@ -370,6 +376,7 @@ class InspectionBridge(Node):
         tick = 0
         settled = 0
         error = float(np.abs(self.arm_positions() - target).max())
+        speed = self.arm_peak_velocity()
         while time.monotonic() < deadline:
             if self.arm_max_speed > 0.0:
                 current = self.data.ctrl[self.arm_actuators]
@@ -383,7 +390,11 @@ class InspectionBridge(Node):
             self.sync_viewer()
             tick += 1
             error = float(np.abs(self.arm_positions() - target).max())
-            settled = settled + 1 if error < ARM_TOLERANCE else 0
+            speed = self.arm_peak_velocity()
+            if error < ARM_TOLERANCE and speed < ARM_STOP_VELOCITY:
+                settled += 1
+            else:
+                settled = 0
             if settled >= 3:
                 break
             next_wall += cycle
@@ -393,8 +404,8 @@ class InspectionBridge(Node):
             else:
                 next_wall = time.perf_counter()
 
-        response.success = bool(error < ARM_TOLERANCE)
-        response.message = f"关节误差 {error:.3f} rad"
+        response.success = settled >= 3
+        response.message = f"关节误差 {error:.3f} rad，最大关节速度 {speed:.3f} rad/s"
         if not response.success:
             self.get_logger().warn(f"机械臂未到位：{response.message}")
         return response
@@ -402,6 +413,8 @@ class InspectionBridge(Node):
     def on_capture_wrist(self, request, response):
         response.success = False
         try:
+            # Update kinematics to the same integrated state used for the stamp
+            mujoco.mj_forward(self.model, self.data)
             pixels = self.render_wrist()
             stamp = sim_stamp(self.data.time)
             station_dir = self.records_dir / safe_name(request.station)
@@ -418,7 +431,7 @@ class InspectionBridge(Node):
             position = self.data.cam_xpos[self.wrist_camera]
             pose = PoseStamped()
             pose.header.stamp = stamp
-            pose.header.frame_id = "odom"
+            pose.header.frame_id = SIM_WORLD_FRAME
             pose.pose.position.x = float(position[0])
             pose.pose.position.y = float(position[1])
             pose.pose.position.z = float(position[2])
@@ -432,7 +445,7 @@ class InspectionBridge(Node):
                 f"view: {request.view}\n"
                 f"sim_time: {self.data.time:.3f}\n"
                 f"image: {path.name}\n"
-                "frame_id: odom\n"
+                f"frame_id: {SIM_WORLD_FRAME}\n"
                 f"position: [{position[0]:.4f}, {position[1]:.4f}, {position[2]:.4f}]\n"
                 f"orientation: [{x:.4f}, {y:.4f}, {z:.4f}, {w:.4f}]\n"
                 "joints: ["

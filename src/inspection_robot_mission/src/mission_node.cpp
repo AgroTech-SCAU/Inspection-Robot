@@ -3,16 +3,18 @@
 // A station config lists a parking pose and exactly three arm poses. The node
 // drives to each station, aligns the chassis, then calls the independent
 // three_view_inspector service to move the arm and capture the three views.
-// Navigation failures stow the arm and are recorded as missing views. At the end
-// the node writes ``inspection_records/manifest_<wall_time>.yaml``.
+// Movement starts from a confirmed stowed arm. The run manifest records
+// missing views and stops that require operator intervention
 
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <future>
 #include <iomanip>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -197,30 +199,22 @@ std::vector<StationConfig> load_stations(const std::string & path)
   return result;
 }
 
-// Phase 1: drive to the station and settle. A navigation timeout stows the arm.
-std::string station_nav_xml(
-  const StationConfig & station, const std::string & home_pose, int nav_timeout_ms)
+// Drive to the station with the arm already stowed, then settle
+std::string station_nav_xml(const StationConfig & station, int nav_timeout_ms)
 {
   std::ostringstream xml;
   xml << "<?xml version=\"1.0\"?>\n"
       << "<root main_tree_to_execute=\"StationNav\">\n"
       << "  <BehaviorTree ID=\"StationNav\">\n"
-      << "    <Fallback name=\"StationNavWithStow\">\n"
-      << "      <Sequence name=\"StationNav\">\n"
-      << "        <CheckStation station=\"" << xml_escape(station.name) << "\"/>\n"
-      << "        <Timeout msec=\"" << nav_timeout_ms << "\">\n"
-      << "          <RetryUntilSuccessful num_attempts=\"3\">\n"
-      << "            <NavigateToPose goal=\"{goal}\" server_name=\"navigate_to_pose\"/>\n"
-      << "          </RetryUntilSuccessful>\n"
-      << "        </Timeout>\n"
-      << "        <WaitUntilStopped timeout=\"5.0\" max_linear=\"0.02\" max_angular=\"0.05\"/>\n"
-      << "      </Sequence>\n"
-      << "      <Sequence name=\"AbortAndStow\">\n"
-      << "        <RetractArm pose=\"" << xml_escape(home_pose)
-      << "\" timeout=\"12.0\" server_timeout=\"9000\" service_name=\"/arm/set_pose\"/>\n"
-      << "        <AlwaysFailure/>\n"
-      << "      </Sequence>\n"
-      << "    </Fallback>\n"
+      << "    <Sequence name=\"StationNav\">\n"
+      << "      <CheckStation station=\"" << xml_escape(station.name) << "\"/>\n"
+      << "      <Timeout msec=\"" << nav_timeout_ms << "\">\n"
+      << "        <RetryUntilSuccessful num_attempts=\"3\">\n"
+      << "          <NavigateToPose goal=\"{goal}\" server_name=\"navigate_to_pose\"/>\n"
+      << "        </RetryUntilSuccessful>\n"
+      << "      </Timeout>\n"
+      << "      <WaitUntilStopped/>\n"
+      << "    </Sequence>\n"
       << "  </BehaviorTree>\n"
       << "</root>\n";
   return xml.str();
@@ -232,13 +226,13 @@ std::string align_tree_xml(double delta)
   xml << "<?xml version=\"1.0\"?>\n"
       << "<root main_tree_to_execute=\"Align\">\n"
       << "  <BehaviorTree ID=\"Align\">\n"
-      << "    <Fallback name=\"AlignOrContinue\">\n"
+      << "    <Sequence name=\"AlignAndSettle\">\n"
       << "      <Timeout msec=\"30000\">\n"
       << "        <Spin spin_dist=\"" << delta << "\" server_name=\"spin\""
       << " server_timeout=\"10000\" time_allowance=\"25\"/>\n"
       << "      </Timeout>\n"
-      << "      <AlwaysSuccess/>\n"
-      << "    </Fallback>\n"
+      << "      <WaitUntilStopped/>\n"
+      << "    </Sequence>\n"
       << "  </BehaviorTree>\n"
       << "</root>\n";
   return xml.str();
@@ -291,9 +285,9 @@ public:
     subscription_ = node_->create_subscription<nav_msgs::msg::Odometry>(
       "/odom", 10,
       [this](nav_msgs::msg::Odometry::SharedPtr message) {
+        stamp_.emplace(message->header.stamp, node_->get_clock()->get_clock_type());
         linear_ = std::hypot(message->twist.twist.linear.x, message->twist.twist.linear.y);
         angular_ = std::abs(message->twist.twist.angular.z);
-        received_ = true;
       });
   }
 
@@ -323,7 +317,8 @@ public:
       RCLCPP_WARN(node_->get_logger(), "WaitUntilStopped 超时");
       return BT::NodeStatus::FAILURE;
     }
-    if (!received_) {
+    if (!stamp_ || *stamp_ < started_ || *stamp_ > now || (now - *stamp_).seconds() > 0.3) {
+      stable_since_ = rclcpp::Time(0, 0, node_->get_clock()->get_clock_type());
       return BT::NodeStatus::RUNNING;
     }
     if (linear_ <= max_linear_ && angular_ <= max_angular_) {
@@ -350,7 +345,7 @@ private:
   double angular_ = 0.0;
   double max_linear_ = 0.02;
   double max_angular_ = 0.05;
-  bool received_ = false;
+  std::optional<rclcpp::Time> stamp_;
 };
 
 class SetArmPoseAction
@@ -423,6 +418,10 @@ public:
   void initialize()
   {
     home_pose_ = get_parameter("home_pose").as_string();
+    const auto stow_pose = parse_pose(home_pose_);
+    if (stow_pose.size() != 6) {
+      throw std::runtime_error("home_pose 需要 6 个关节角");
+    }
     continue_on_failure_ = get_parameter("continue_on_failure").as_bool();
     nav_timeout_ms_ = static_cast<int>(get_parameter("nav_timeout_ms").as_int());
     inspect_timeout_ms_ = static_cast<int>(get_parameter("inspect_timeout_ms").as_int());
@@ -453,6 +452,11 @@ public:
       [this](
         const std::shared_ptr<Trigger::Request>,
         std::shared_ptr<Trigger::Response> response) {
+        if (!abort_reason_.empty()) {
+          response->success = false;
+          response->message = abort_reason_ + "，检查现场后重启任务节点";
+          return;
+        }
         if (active_) {
           response->success = false;
           response->message = "任务正在执行";
@@ -496,7 +500,18 @@ public:
     return_home_ok_ = false;
     started_sim_ = sim_now;
     active_ = true;
-    prepare_station(0);
+    tree_ = factory_.createTreeFromText(
+      R"(<root main_tree_to_execute="Stow">
+           <BehaviorTree ID="Stow">
+             <Sequence>
+               <WaitUntilStopped/>
+               <RetractArm pose="{home_pose}" timeout="8.0" server_timeout="12000"
+                           service_name="/arm/set_pose"/>
+             </Sequence>
+           </BehaviorTree>
+         </root>)", common_blackboard());
+    phase_ = Phase::InitialStow;
+    tree_ready_ = true;
     RCLCPP_INFO(
       get_logger(), "开始多站巡检，共 %zu 个站点", stations_.size());
   }
@@ -507,26 +522,26 @@ public:
       return BT::NodeStatus::RUNNING;
     }
     if (phase_ == Phase::Inspect) {
-      if (inspect_pending_ && inspect_future_.valid() &&
+      if (inspect_future_.valid() &&
         inspect_future_.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready)
       {
         auto response = inspect_future_.get();
-        inspect_pending_ = false;
         if (!response) {
-          RCLCPP_ERROR(get_logger(), "三视角巡检服务返回空响应");
           record_station_failure();
-          advance_station(false);
+          return abort_parked("三视角巡检服务返回空响应，收臂未确认");
         } else {
-          record_station_response(response);
-          advance_station(response->success);
+          const bool success = record_station_response(response);
+          if (!response->arm_stowed) {
+            return abort_parked("三视角巡检结束，收臂未确认");
+          }
+          advance_station(success);
         }
-      } else if (inspect_pending_ && now().seconds() * 1000.0 >
-        inspect_deadline_ms_)
+      } else if (std::chrono::steady_clock::now() >= inspect_deadline_)
       {
-        RCLCPP_WARN(get_logger(), "三视角巡检服务超时");
-        inspect_pending_ = false;
+        // Dropping the client request does not cancel an in-flight ROS service
+        inspect_client_->remove_pending_request(inspect_request_id_);
         record_station_failure();
-        advance_station(false);
+        return abort_parked("三视角巡检服务超时，收臂未确认");
       }
       return BT::NodeStatus::RUNNING;
     }
@@ -540,6 +555,13 @@ public:
     }
 
     tree_ready_ = false;
+    if (phase_ == Phase::InitialStow) {
+      if (status != BT::NodeStatus::SUCCESS) {
+        return abort_parked("起步前未确认底盘停稳与机械臂收纳");
+      }
+      prepare_station(0);
+      return BT::NodeStatus::RUNNING;
+    }
     if (phase_ == Phase::Home) {
       return_home_ok_ = (status == BT::NodeStatus::SUCCESS);
       finish_mission();
@@ -547,10 +569,10 @@ public:
     }
     if (phase_ == Phase::Align) {
       if (status != BT::NodeStatus::SUCCESS) {
-        RCLCPP_WARN(get_logger(), "站点 %s 原地转向失败，继续拍照",
-                    stations_[station_index_].name.c_str());
+        fail_alignment("转向未完成或未确认停稳");
+      } else {
+        prepare_align(station_index_);
       }
-      prepare_inspect(station_index_);
       return BT::NodeStatus::RUNNING;
     }
     if (phase_ == Phase::Nav) {
@@ -584,12 +606,13 @@ private:
   void prepare_station(size_t index)
   {
     const StationConfig & station = stations_[index];
+    align_attempts_ = 0;
     auto blackboard = common_blackboard();
     blackboard->set("station", station.name);
     blackboard->set(
       "goal", make_pose(station.x, station.y, station.yaw));
     tree_ = factory_.createTreeFromText(
-      station_nav_xml(station, home_pose_, nav_timeout_ms_), blackboard);
+      station_nav_xml(station, nav_timeout_ms_), blackboard);
     phase_ = Phase::Nav;
     tree_ready_ = true;
     RCLCPP_INFO(
@@ -606,20 +629,30 @@ private:
       return;
     }
     const double target = station.face_yaw;
-    constexpr double kPi = 3.14159265358979323846;
-    const double base_yaw = current_base_yaw();
-    const double delta = std::atan2(std::sin(target - base_yaw), std::cos(target - base_yaw));
-    if (std::abs(delta) < 0.12) {
+    const auto base_yaw = current_base_yaw();
+    if (!base_yaw) {
+      fail_alignment("缺少新鲜的停车朝向");
+      return;
+    }
+    const double delta = heading_error(target, *base_yaw);
+    if (std::abs(delta) <= kHeadingTolerance) {
       prepare_inspect(index);
       return;
     }
+    if (align_attempts_ >= kMaxAlignAttempts) {
+      RCLCPP_WARN(get_logger(), "停车朝向 %.2f，目标 %.2f，剩余偏差 %.2f rad",
+        *base_yaw, target, delta);
+      fail_alignment("停车朝向未达到拍摄容差");
+      return;
+    }
+    ++align_attempts_;
     auto blackboard = common_blackboard();
     tree_ = factory_.createTreeFromText(align_tree_xml(delta), blackboard);
     phase_ = Phase::Align;
     tree_ready_ = true;
     RCLCPP_INFO(
-      get_logger(), "站点 %s：底盘 yaw %.2f，目标 %.2f，原地转 %.2f rad",
-      station.name.c_str(), base_yaw, target, delta);
+      get_logger(), "站点 %s 第 %d 次对准：底盘 yaw %.2f，目标 %.2f，原地转 %.2f rad",
+      station.name.c_str(), align_attempts_, *base_yaw, target, delta);
   }
 
   void prepare_inspect(size_t index)
@@ -627,6 +660,7 @@ private:
     const StationConfig & station = stations_[index];
     auto request = std::make_shared<InspectThreeViewsService::Request>();
     request->station = station.name;
+    request->stow_pose = parse_pose(home_pose_);
     for (const auto & view : station.views) {
       request->view_names.push_back(view.name);
       for (double value : parse_pose(view.arm_pose)) {
@@ -639,9 +673,11 @@ private:
       advance_station(false);
       return;
     }
-    inspect_future_ = inspect_client_->async_send_request(request).share();
-    inspect_pending_ = true;
-    inspect_deadline_ms_ = now().seconds() * 1000.0 + inspect_timeout_ms_;
+    auto pending = inspect_client_->async_send_request(request);
+    inspect_request_id_ = pending.request_id;
+    inspect_future_ = pending.share();
+    inspect_deadline_ = std::chrono::steady_clock::now() +
+      std::chrono::milliseconds(inspect_timeout_ms_);
     phase_ = Phase::Inspect;
     tree_ready_ = false;
     RCLCPP_INFO(
@@ -649,18 +685,34 @@ private:
       station.name.c_str(), station.views.size());
   }
 
-  double current_base_yaw()
+  static double heading_error(double target, double actual)
+  {
+    return std::atan2(std::sin(target - actual), std::cos(target - actual));
+  }
+
+  void fail_alignment(const char * reason)
+  {
+    RCLCPP_WARN(get_logger(), "站点 %s 跳过拍摄：%s",
+      stations_[station_index_].name.c_str(), reason);
+    record_station_failure();
+    advance_station(false);
+  }
+
+  std::optional<double> current_base_yaw()
   {
     try {
       const auto transform = tf_buffer_->lookupTransform(
         "map", "base_footprint", tf2::TimePointZero);
+      if ((now() - rclcpp::Time(transform.header.stamp)).seconds() > 0.5) {
+        return std::nullopt;
+      }
       const auto & q = transform.transform.rotation;
       return std::atan2(
         2.0 * (q.w * q.z + q.x * q.y),
         1.0 - 2.0 * (q.y * q.y + q.z * q.z));
     } catch (const tf2::TransformException & error) {
       RCLCPP_WARN(get_logger(), "读取 map->base_footprint 失败：%s", error.what());
-      return 0.0;
+      return std::nullopt;
     }
   }
 
@@ -693,12 +745,11 @@ private:
     RCLCPP_INFO(get_logger(), "全部站点结束，返航");
   }
 
-  void record_station_response(
+  bool record_station_response(
     const std::shared_ptr<InspectThreeViewsService::Response> & response)
   {
     StationResult result;
     result.config = stations_[station_index_];
-    result.completed = response->success;
     size_t captured = 0;
     for (size_t view = 0; view < result.config.views.size(); ++view) {
       ViewResult view_result;
@@ -725,11 +776,14 @@ private:
       }
       result.views.push_back(view_result);
     }
+    result.completed = response->success && response->arm_stowed &&
+      captured == result.views.size();
     results_.push_back(result);
     RCLCPP_INFO(
       get_logger(), "站点 %s：%zu/%zu 视角完成（%s）",
       result.config.name.c_str(), captured, result.config.views.size(),
       response->message.c_str());
+    return result.completed;
   }
 
   void record_station_failure()
@@ -776,6 +830,14 @@ private:
       manifest.string().c_str());
   }
 
+  BT::NodeStatus abort_parked(const char * reason)
+  {
+    abort_reason_ = reason;
+    RCLCPP_ERROR(get_logger(), "巡检中止，底盘留在现场：%s", reason);
+    finish_mission();
+    return BT::NodeStatus::FAILURE;
+  }
+
   std::filesystem::path write_manifest(double finished_sim)
   {
     std::filesystem::create_directories(records_dir_);
@@ -790,8 +852,11 @@ private:
         << "started_sim: " << started_sim_ << "\n"
         << "finished_sim: " << finished_sim << "\n"
         << "stations_file: " << yaml_quote(stations_file_) << "\n"
-        << "return_home: " << (return_home_ok_ ? "true" : "false") << "\n"
-        << "stations:\n";
+        << "return_home: " << (return_home_ok_ ? "true" : "false") << "\n";
+    if (!abort_reason_.empty()) {
+      out << "abort_reason: " << yaml_quote(abort_reason_) << "\n";
+    }
+    out << (results_.empty() ? "stations: []\n" : "stations:\n");
     for (const auto & station : results_) {
       out << "  - name: " << yaml_quote(station.config.name) << "\n"
           << "    goal: [" << station.config.x << ", " << station.config.y
@@ -842,11 +907,13 @@ private:
   std::vector<StationResult> results_;
   std::string stations_file_;
   std::string home_pose_;
+  std::string abort_reason_;
   std::filesystem::path records_dir_;
   double started_sim_ = 0.0;
-  double inspect_deadline_ms_ = 0.0;
+  std::chrono::steady_clock::time_point inspect_deadline_;
+  int64_t inspect_request_id_ = 0;
   size_t station_index_ = 0;
-  enum class Phase {Idle, Nav, Align, Inspect, Home};
+  enum class Phase {Idle, InitialStow, Nav, Align, Inspect, Home};
   Phase phase_ = Phase::Idle;
   bool run_requested_ = false;
   bool active_ = false;
@@ -857,7 +924,9 @@ private:
   int inspect_timeout_ms_ = 90000;
   bool tree_ready_ = false;
   bool return_home_ok_ = false;
-  bool inspect_pending_ = false;
+  static constexpr double kHeadingTolerance = 0.12;
+  static constexpr int kMaxAlignAttempts = 3;
+  int align_attempts_ = 0;
 };
 
 int main(int argc, char ** argv)
