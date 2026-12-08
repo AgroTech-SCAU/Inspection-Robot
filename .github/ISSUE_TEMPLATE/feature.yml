@@ -12,7 +12,7 @@ body:
     id: goal
     attributes:
       label: 目标
-      description: 希望最终实现什么？
+      description: 希望最终实现什么
       placeholder: 例如：让底盘能够根据导航目标自动切换控制模式
     validations:
       required: true
@@ -21,7 +21,7 @@ body:
     id: background
     attributes:
       label: 背景 / 原因
-      description: 为什么需要做这件事？现状有什么问题？
+      description: 说明为什么需要这项改动，以及当前遇到的问题
     validations:
       required: true
 
@@ -29,7 +29,7 @@ body:
     id: acceptance
     attributes:
       label: 验收标准
-      description: 满足什么条件可以认为任务完成？
+      description: 满足什么条件可以认为任务完成
       placeholder: |
         - [ ] 条件 1
         - [ ] 条件 2
@@ -40,7 +40,7 @@ body:
     id: scope
     attributes:
       label: 涉及模块 / 影响范围
-      description: 可能涉及哪些包、模块、硬件、接口或文档？
+      description: 可能涉及哪些包、模块、硬件、接口或文档
 
   - type: textarea
     id: references

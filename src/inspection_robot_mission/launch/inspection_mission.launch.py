@@ -1,4 +1,4 @@
-"""Start the simulator, Nav2 and the multi-station inspection mission."""
+"""Start the simulator, Nav2 and the multi-station inspection mission"""
 
 from pathlib import Path
 
@@ -15,7 +15,7 @@ def generate_launch_description():
     sim_share = FindPackageShare("inspection_robot_sim")
     mission_share = FindPackageShare("inspection_robot_mission")
     # The mission does not require a specific arrival heading: the arm's joint1
-    # is recomputed from the yaw the chassis actually stopped at.
+    # is recomputed from the yaw the chassis actually stopped at
     params = RewrittenYaml(
         source_file=PathJoinSubstitution([sim_share, "config", "nav2_params.yaml"]),
         param_rewrites={"yaw_goal_tolerance": "3.15"},
@@ -86,6 +86,6 @@ def generate_launch_description():
             description="按站点归档的图像、元数据和 manifest 目录"),
         navigation,
         inspector,
-        # Give map_server, the ICP localizer and the Nav2 action servers time to activate.
+        # Give map_server, the ICP localizer and the Nav2 action servers time to activate
         TimerAction(period=35.0, actions=[mission]),
     ])

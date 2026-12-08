@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Replay the arm poses saved by the manual inspection workflow.
+"""Replay the arm poses saved by the manual inspection workflow
 
 Reads a ``manual_poses_<wall_ms>.yaml`` file (or the newest one under
 ``records_dir``), moves the arm through the recorded joint angles, optionally
 re-captures each view, and returns home. Use ``dwell`` to control how long each
-pose stays in view.
+pose stays in view
 """
 
 import glob
@@ -147,7 +147,7 @@ class PoseReplay(Node):
         return result is not None and result.status == GoalStatus.STATUS_SUCCEEDED
 
     def station_goal(self, station):
-        """Fallback goal for pose files saved before base_pose existed."""
+        """Fallback goal for pose files saved before base_pose existed"""
         path = str(self.get_parameter("stations_file").value)
         try:
             with open(path, "r", encoding="utf-8") as stream:
@@ -165,7 +165,7 @@ class PoseReplay(Node):
         return None
 
     def navigate_to(self, base_pose):
-        """Drive back to the chassis pose saved with the photo session."""
+        """Drive back to the chassis pose saved with the photo session"""
         x = float(base_pose.get("x", 0.0))
         y = float(base_pose.get("y", 0.0))
         yaw = float(base_pose.get("yaw", 0.0))

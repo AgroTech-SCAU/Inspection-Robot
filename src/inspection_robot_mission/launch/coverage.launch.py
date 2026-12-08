@@ -1,4 +1,4 @@
-"""Start the simulator, Nav2 and the whole-room coverage driver."""
+"""Start the simulator, Nav2 and the whole-room coverage driver"""
 
 from pathlib import Path
 
@@ -16,7 +16,7 @@ def generate_launch_description():
     sim_share = FindPackageShare("inspection_robot_sim")
     # A sweep does not care which way the chassis ends up facing, and the lanes
     # are too narrow for exact headings. The inspection mission keeps its own
-    # tight tolerances.
+    # tight tolerances
     params = RewrittenYaml(
         source_file=PathJoinSubstitution([sim_share, "config", "nav2_params.yaml"]),
         param_rewrites={
@@ -83,6 +83,6 @@ def generate_launch_description():
             default_value=str(Path.cwd() / "inspection_records"),
             description="巡检图像与元数据保存目录"),
         navigation,
-        # Give map_server, the ICP localizer and the Nav2 action servers time to activate.
+        # Give map_server, the ICP localizer and the Nav2 action servers time to activate
         TimerAction(period=12.0, actions=[driver]),
     ])

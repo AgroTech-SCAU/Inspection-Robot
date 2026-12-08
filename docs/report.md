@@ -1,4 +1,6 @@
-# 新增文件说明
+# 首次单站与覆盖联调记录
+
+> 本文保留阶段 2 至 3.5 的联调结果，当前两站执行流程和启动命令以 [README](../README.md) 为准
 
 - 日期：2026-12-04
 - 范围：相对 `first commit` 新增的 26 个文件，以及为接入这些文件修改的 9 个既有文件
@@ -6,7 +8,7 @@
 
 ## 一、新增文件
 
-### 1. inspection_interfaces（4 个）
+### 1. inspection_interfaces，4 个
 
 | 文件 | 内容 |
 | --- | --- |
@@ -15,7 +17,7 @@
 | `srv/SetArmPose.srv` | 请求 6 个关节角与超时，返回成功标志和说明 |
 | `srv/CaptureWrist.srv` | 请求站点与视角，返回图像路径、相机位姿和说明 |
 
-### 2. inspection_robot_mission（7 个）
+### 2. inspection_robot_mission，7 个
 
 | 文件 | 内容 |
 | --- | --- |
@@ -27,7 +29,7 @@
 | `launch/coverage.launch.py` | 启动导航栈与全屋覆盖驱动 |
 | `scripts/coverage_driver` | 按地图自由区生成 boustrophedon 路线，调用 Nav2 `FollowWaypoints` |
 
-行为树流程：
+行为树流程
 
 ```text
 Fallback
@@ -44,9 +46,9 @@ Fallback
    └─ AlwaysFailure
 ```
 
-`mission_node` 复用 Nav2 的 `NavigateToPose` 行为树节点，自行实现 `CheckStation`、`WaitUntilStopped`、`SetArmPose`、`CaptureWrist`。`WaitUntilStopped` 要求线速度和角速度连续 0.3 s 低于阈值；任意环节失败时 `Fallback` 先执行收臂。
+`mission_node` 复用 Nav2 的 `NavigateToPose` 行为树节点，自行实现 `CheckStation`、`WaitUntilStopped`、`SetArmPose`、`CaptureWrist`，`WaitUntilStopped` 要求线速度和角速度连续 0.3 s 低于阈值，任意环节失败时 `Fallback` 先执行收臂
 
-### 3. inspection_robot_sim（12 个）
+### 3. inspection_robot_sim，12 个
 
 | 文件 | 内容 |
 | --- | --- |
@@ -63,17 +65,17 @@ Fallback
 | `launch/inspection_bridge.launch.py` | 单独启动桥接节点，支持 `records_dir` |
 | `launch/inspection_nav.launch.py` | 启动桥接、地图服务、ICP 定位、Nav2，可选 RViz |
 
-定位链路：`lidar3d.py` 以 `mj_multiRay` 投射 16 线 × 240 方位、垂直 30°、最远 8 m 的射线，并越过机器人自身表面重投；`generate_pointcloud_map.py` 按 0.62 m 净空、0.4 m 间距采样位姿，用同一套射线生成先验地图；`pointcloud_localizer` 以 `/odom` 为预测，将 `/points` 变换到 `map` 后做 ICP，fitness、内点数或单帧修正量超限时丢弃该帧。
+定位链路：`lidar3d.py` 以 `mj_multiRay` 投射 16 线 × 240 方位、垂直 30°、最远 8 m 的射线，并越过机器人自身表面重投，`generate_pointcloud_map.py` 按 0.62 m 净空、0.4 m 间距采样位姿，用同一套射线生成先验地图，`pointcloud_localizer` 以 `/odom` 为预测，将 `/points` 变换到 `map` 后做 ICP，fitness、内点数或单帧修正量超限时丢弃该帧
 
-桥接节点发布固定 TF 链 `base_footprint → base_link → chassis_cad_link → lidar_mount_link → lidar_link → imu_link`，不发布 `map→odom`。`SetArmPose` 等待关节误差小于 0.08 rad 才返回成功；`CaptureWrist` 离屏渲染腕部相机，图像按“仿真时间_站点_视角”命名，并写出带相机位姿的 YAML。
+桥接节点发布固定 TF 链 `base_footprint → base_link → chassis_cad_link → lidar_mount_link → lidar_link → imu_link`，不发布 `map→odom`，`SetArmPose` 等待关节误差小于 0.08 rad 才返回成功，`CaptureWrist` 离屏渲染腕部相机，图像按“仿真时间_站点_视角”命名，并写出带相机位姿的 YAML
 
-### 4. inspection_robot_description（1 个）
+### 4. inspection_robot_description，1 个
 
 | 文件 | 内容 |
 | --- | --- |
 | `mjcf/sensors.xml` | 定义 IMU 陀螺仪/加速度计、底盘位姿与速度、轮速传感器 |
 
-### 5. 测试与 CI（2 个）
+### 5. 测试与 CI，2 个
 
 | 文件 | 内容 |
 | --- | --- |
@@ -120,7 +122,7 @@ python src/inspection_robot_sim/scripts/generate_pointcloud_map.py
 
 ## 五、下一步工作
 
-按优先级从高到低推进。
+按优先级从高到低推进
 
 ### 5.1 同一站点多视角拍照
 

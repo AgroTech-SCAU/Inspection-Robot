@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Drive the robot across the whole known room in a boustrophedon pattern.
+"""Drive the robot across the whole known room in a boustrophedon pattern
 
 Waypoints come from the free cells of the 2D occupancy map, so the route only
 covers space the chassis actually fits into. Each waypoint is sent to Nav2 as a
 separate ``NavigateToPose`` goal: a leg that cannot be completed is cancelled
 after ``waypoint_timeout`` seconds and skipped, so one blocked corner cannot
-stall the whole sweep.
+stall the whole sweep
 """
 
 import math
@@ -27,7 +27,7 @@ FREE = 250
 
 
 def read_pgm(path):
-    """Read the binary P5 occupancy map written by generate_static_map.py."""
+    """Read the binary P5 occupancy map written by generate_static_map.py"""
     raw = path.read_bytes()
     tokens = []
     index = 0
@@ -45,7 +45,7 @@ def read_pgm(path):
 
 
 def read_map_meta(map_yaml):
-    """Read resolution, origin and image from the map YAML we generate."""
+    """Read resolution, origin and image from the map YAML we generate"""
     resolution = None
     origin = None
     image = None
@@ -64,13 +64,13 @@ def read_map_meta(map_yaml):
 
 
 def sample_cells(first, last, step):
-    """Evenly spaced cell indices from first to last, never wider than step."""
+    """Evenly spaced cell indices from first to last, never wider than step"""
     count = max(1, round((last - first) / step) + 1)
     return np.linspace(first, last, count).round().astype(int).tolist()
 
 
 def build_waypoints(pgm_path, resolution, origin_x, origin_y, spacing, clearance):
-    """Serpentine (x, y) list covering every cell the footprint can reach."""
+    """Serpentine (x, y) list covering every cell the footprint can reach"""
     pixels = read_pgm(pgm_path)
     grid = pixels >= FREE
     distance = ndimage.distance_transform_edt(grid) * resolution
@@ -89,7 +89,7 @@ def build_waypoints(pgm_path, resolution, origin_x, origin_y, spacing, clearance
         if len(usable_columns) == 0:
             continue
         # Spread each row between its own first and last reachable cells so both
-        # side walls are covered regardless of where a global grid would fall.
+        # side walls are covered regardless of where a global grid would fall
         columns = [column for column in
                    sample_cells(usable_columns[0], usable_columns[-1], step)
                    if usable[row, column]]
@@ -109,10 +109,10 @@ class CoverageDriver(Node):
         self.declare_parameter("map_yaml", "")
         self.declare_parameter("spacing", 0.9)
         # 0.7 m leaves the footprint edge inside the inflation layer, where RPP
-        # reports a collision before the robot can even settle on the waypoint.
+        # reports a collision before the robot can even settle on the waypoint
         self.declare_parameter("clearance", 0.9)
         # U-turn legs and the narrow north row occasionally exceed 30 s; 45 s
-        # avoids skipping a point just because the controller was still settling.
+        # avoids skipping a point just because the controller was still settling
         self.declare_parameter("waypoint_timeout", 45.0)
         self.declare_parameter("retry_missed", True)
         self.declare_parameter("return_home", True)
@@ -159,10 +159,10 @@ class CoverageDriver(Node):
         self.create_timer(0.2, self.tick)
 
     def build_poses(self):
-        """Heading at each waypoint follows the incoming leg.
+        """Heading at each waypoint follows the incoming leg
 
         Coverage ignores the final heading (see coverage.launch.py), but a
-        plausible orientation keeps the path smoother.
+        plausible orientation keeps the path smoother
         """
         poses = []
         previous = self.start
@@ -199,7 +199,7 @@ class CoverageDriver(Node):
             if self.client.wait_for_server(timeout_sec=0.0):
                 self.send_goal()
             else:
-                self.get_logger().info("等待 navigate_to_pose 动作服务器…",
+                self.get_logger().info("等待 navigate_to_pose 动作服务器",
                                        throttle_duration_sec=2.0)
             return
         if self.goal_handle is not None and self.deadline is not None:

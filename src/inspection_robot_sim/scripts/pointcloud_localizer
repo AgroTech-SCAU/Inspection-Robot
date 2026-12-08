@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""ICP localization against the prior 3D point-cloud map.
+"""ICP localization against the prior 3D point-cloud map
 
 The node aligns every incoming ``/points`` cloud with ``maps/room_3d.npz`` and
 publishes the resulting ``map -> odom`` transform. Odometry still supplies the
 prediction, so ICP only has to remove the accumulated drift in SE(2); Nav2 keeps
-planning on the 2D costmaps.
+planning on the 2D costmaps
 """
 
 import math
@@ -27,7 +27,7 @@ HALF_Y = 3.0
 
 
 def yaw_matrix(x, y, yaw):
-    """2D rigid transform stored as a 3 x 3 matrix."""
+    """2D rigid transform stored as a 3 x 3 matrix"""
     cos, sin = math.cos(yaw), math.sin(yaw)
     return np.array([[cos, -sin, x], [sin, cos, y], [0.0, 0.0, 1.0]])
 
@@ -56,7 +56,7 @@ def quaternion_matrix(quaternion):
 
 
 def transform_message(transform):
-    """4 x 4 matrix for a TF message."""
+    """4 x 4 matrix for a TF message"""
     matrix = np.eye(4)
     rotation = transform.transform.rotation
     matrix[:3, :3] = quaternion_matrix((rotation.x, rotation.y, rotation.z, rotation.w))
@@ -190,7 +190,7 @@ class PointCloudLocalizer(Node):
             throttle_duration_sec=2.0)
 
     def icp(self, source):
-        """Point-to-point ICP restricted to planar (x, y, yaw) motion."""
+        """Point-to-point ICP restricted to planar (x, y, yaw) motion"""
         transform = np.eye(3)
         moved = source
         inliers = 0

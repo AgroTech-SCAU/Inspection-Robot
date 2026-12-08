@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Multi-line lidar ray casting for the MuJoCo inspection world.
+"""Multi-line lidar ray casting for the MuJoCo inspection world
 
 The live bridge and the offline prior-map builder both call :func:`point_cloud`,
-so the sensor and the map see the room through exactly the same geometry.
+so the sensor and the map see the room through exactly the same geometry
 """
 
 import math
@@ -10,15 +10,15 @@ import math
 import mujoco
 import numpy as np
 
-# Rays that start inside a robot link need a few hops to leave the chassis.
+# Rays that start inside a robot link need a few hops to leave the chassis
 MAX_SELF_PASSES = 8
 
 
 def directions(azimuth_samples, channel_samples, vertical_fov, vertical_center=0.0):
-    """Sensor-frame unit ray directions for a spinning multi-line lidar.
+    """Sensor-frame unit ray directions for a spinning multi-line lidar
 
     ``vertical_center`` compensates for a pitched mount: the chassis calibration
-    tilts the lidar 13 deg down, so a symmetric sweep would mostly see the floor.
+    tilts the lidar 13 deg down, so a symmetric sweep would mostly see the floor
     """
     azimuth = np.linspace(-math.pi, math.pi, azimuth_samples, endpoint=False)
     elevation = (vertical_center +
@@ -32,14 +32,14 @@ def directions(azimuth_samples, channel_samples, vertical_fov, vertical_center=0
 
 def point_cloud(model, data, site_id, robot_bodies, ray_directions,
                 max_range, min_range=0.1):
-    """Cast every ray once and return hit points in the sensor frame.
+    """Cast every ray once and return hit points in the sensor frame
 
     Rays that hit the robot itself are advanced past the hit surface and cast
-    again, so the chassis and arm never show up in their own cloud.
+    again, so the chassis and arm never show up in their own cloud
     """
     origin = np.ascontiguousarray(data.site_xpos[site_id], dtype=np.float64)
     # MuJoCo casts in world coordinates; the ray table is expressed in the
-    # sensor frame, so rotate it in and the hits back out again.
+    # sensor frame, so rotate it in and the hits back out again
     rotation = data.site_xmat[site_id].reshape(3, 3)
     world_rays = ray_directions @ rotation.T
     count = ray_directions.shape[0]
@@ -51,7 +51,7 @@ def point_cloud(model, data, site_id, robot_bodies, ray_directions,
     bodies = np.fromiter(robot_bodies, dtype=np.int32, count=len(robot_bodies))
     hit_geom = np.zeros(1, dtype=np.int32)
     for _ in range(MAX_SELF_PASSES):
-        # geom is -1 for misses, so clip before indexing geom_bodyid.
+        # geom is -1 for misses, so clip before indexing geom_bodyid
         blocked = (distance >= 0) & np.isin(model.geom_bodyid[np.clip(geom, 0, None)],
                                             bodies)
         if not blocked.any():

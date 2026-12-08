@@ -12,7 +12,7 @@
     <mesh name="arm_finger_left" file="../meshes/arm/finger_left.stl"/>
     <mesh name="arm_finger_right" file="../meshes/arm/finger_right.stl"/>
   </asset>
-  <!-- Suppress the two folded/adjacent contacts listed in the DM-Arm SRDF. -->
+  <!-- Suppress the two folded/adjacent contacts listed in the DM-Arm SRDF -->
   <contact>
     <exclude body1="arm_base" body2="link1-2"/>
     <exclude body1="link2-3" body2="link5-6"/>

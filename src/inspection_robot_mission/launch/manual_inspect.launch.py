@@ -1,4 +1,4 @@
-"""Simulator, navigation and the manual three-photo inspection workflow."""
+"""Simulator, navigation and the manual three-photo inspection workflow"""
 
 from pathlib import Path
 
@@ -16,7 +16,7 @@ def generate_launch_description():
     sim_share = FindPackageShare("inspection_robot_sim")
     mission_share = FindPackageShare("inspection_robot_mission")
     # The manual workflow only needs to arrive near the plant; the exact heading
-    # is irrelevant, so relaxed yaw avoids RPP grinding at the goal.
+    # is irrelevant, so relaxed yaw avoids RPP grinding at the goal
     params = RewrittenYaml(
         source_file=PathJoinSubstitution([sim_share, "config", "nav2_params.yaml"]),
         param_rewrites={"yaw_goal_tolerance": "3.15"},
@@ -51,7 +51,7 @@ def generate_launch_description():
         executable="rqt_image_view",
         arguments=["/wrist/image_raw"],
         # rqt uses "/usr/bin/env python3"; with the MuJoCo venv active that picks
-        # the venv interpreter, which has no PySide2. Force the system Python.
+        # the venv interpreter, which has no PySide2. Force the system Python
         additional_env={"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"},
         condition=IfCondition(LaunchConfiguration("image_window")),
     )
@@ -78,6 +78,6 @@ def generate_launch_description():
             description="手动拍摄图像的归档目录"),
         navigation,
         image_view,
-        # Give Nav2's action servers time to activate before sending the goal.
+        # Give Nav2's action servers time to activate before sending the goal
         TimerAction(period=15.0, actions=[manual]),
     ])

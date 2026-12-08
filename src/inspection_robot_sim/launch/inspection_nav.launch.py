@@ -1,7 +1,7 @@
-"""Bring up the MuJoCo bridge, Nav2 and the 3D point-cloud localizer.
+"""Bring up the MuJoCo bridge, Nav2 and the 3D point-cloud localizer
 
 Navigation itself stays 2D: the multi-line lidar is used to localize against a
-prior point-cloud map (``map -> odom``) and to feed the local voxel costmap.
+prior point-cloud map (``map -> odom``) and to feed the local voxel costmap
 """
 
 from pathlib import Path

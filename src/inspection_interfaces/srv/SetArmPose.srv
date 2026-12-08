@@ -1,4 +1,4 @@
-# Move the six arm joints and report only after they have settled.
+# Move the six arm joints and report only after they have settled
 float64[6] positions
 float64 timeout
 ---

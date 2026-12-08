@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bridge the MuJoCo inspection robot to ROS 2 topics."""
+"""Bridge the MuJoCo inspection robot to ROS 2 topics"""
 
 import argparse
 import math
@@ -9,7 +9,7 @@ import time
 import zlib
 from pathlib import Path
 
-# Headless machines need EGL; desktops keep the default GLFW backend for the viewer.
+# Headless machines need EGL; desktops keep the default GLFW backend for the viewer
 if not os.environ.get("DISPLAY") and not os.environ.get("MUJOCO_GL"):
     os.environ["MUJOCO_GL"] = "egl"
 
@@ -38,7 +38,7 @@ BASE_HEIGHT = 0.2
 LIDAR_SITE = "lidar_link"
 
 # TF contract from the tracked-chassis calibration: fixed transforms below base_footprint.
-# map -> odom is owned by the navigation stack, so the bridge never publishes it.
+# map -> odom is owned by the navigation stack, so the bridge never publishes it
 STATIC_TRANSFORMS = (
     ("base_footprint", "base_link", (0.0, 0.0, BASE_HEIGHT), (0.0, 0.0, 0.0)),
     ("base_link", "chassis_cad_link",
@@ -83,7 +83,7 @@ def quat_mul(a, b):
 
 
 def mat_to_quat(matrix):
-    """Convert a row-major rotation matrix to a (w, x, y, z) quaternion."""
+    """Convert a row-major rotation matrix to a (w, x, y, z) quaternion"""
     trace = matrix[0][0] + matrix[1][1] + matrix[2][2]
     if trace > 0:
         scale = math.sqrt(trace + 1.0) * 2
@@ -111,7 +111,7 @@ def mat_to_quat(matrix):
 
 
 def write_png(path, pixels):
-    """Write an RGB uint8 array as PNG using only the standard library."""
+    """Write an RGB uint8 array as PNG using only the standard library"""
     height, width, _ = pixels.shape
     raw = b"".join(b"\x00" + pixels[row].tobytes() for row in range(height))
 
@@ -160,7 +160,7 @@ def ray_scan(model, data, site_id, beams, max_range, robot_bodies):
         direction = np.array((math.cos(angle), math.sin(angle), 0.0))
         start = origin.copy()
         travelled = 0.0
-        # Skip robot links so the arm and chassis never appear in the scan.
+        # Skip robot links so the arm and chassis never appear in the scan
         for _ in range(12):
             geom_id[0] = -1
             hit = mujoco.mj_ray(model, data, start, direction, None, True, -1, geom_id)
@@ -216,12 +216,12 @@ class InspectionBridge(Node):
         self.declare_parameter("cloud_vertical_fov", 0.523599)
         self.declare_parameter("cloud_vertical_center", 0.226893)
         self.declare_parameter("cloud_range", 8.0)
-        # 0 disables the live wrist stream used by the manual inspection workflow.
+        # 0 disables the live wrist stream used by the manual inspection workflow
         self.declare_parameter("wrist_stream_hz", 5.0)
         self.declare_parameter("arm_max_speed", 1.0)
         self.declare_parameter("records_dir", str(Path.cwd() / "inspection_records"))
         # "wheel" integrates noisy wheel speeds into /odom; "truth" publishes the
-        # MuJoCo ground-truth pose (useful for regression comparisons).
+        # MuJoCo ground-truth pose (useful for regression comparisons)
         self.declare_parameter("odom_source", "wheel")
         self.declare_parameter("wheel_noise_std", 0.05)
         self.declare_parameter("wheel_slip", 0.02)
@@ -275,7 +275,7 @@ class InspectionBridge(Node):
 
     def sync_viewer(self):
         # The arm service blocks the main loop, so the viewer is refreshed here
-        # as well to keep the intermediate motion visible.
+        # as well to keep the intermediate motion visible
         if self.viewer is not None:
             self.viewer.sync()
 
@@ -284,7 +284,7 @@ class InspectionBridge(Node):
         self.cmd_time = time.monotonic()
 
     def request_capture_key(self):
-        # Set by the MuJoCo window's key callback (C), polled by the main loop.
+        # Set by the MuJoCo window's key callback (C), polled by the main loop
         self.key_capture_requested = True
 
     def poll_capture_key(self):
@@ -294,7 +294,7 @@ class InspectionBridge(Node):
         self.capture_request_pub.publish(Empty())
 
     def on_arm_target(self, message):
-        """Stream absolute joint targets, e.g. from the manual slider panel."""
+        """Stream absolute joint targets, e.g. from the manual slider panel"""
         target = np.asarray(message.data, dtype=float)
         if target.shape != (6,) or not np.all(np.isfinite(target)):
             self.get_logger().warn("机械臂目标需要 6 个有限关节角")
@@ -327,7 +327,7 @@ class InspectionBridge(Node):
         return self.renderer.render()
 
     def publish_wrist(self, stamp):
-        """Stream the wrist camera so the manual workflow can preview it."""
+        """Stream the wrist camera so the manual workflow can preview it"""
         if self.wrist_stream_period <= 0.0:
             return
         if self.data.time - self.last_wrist_publish < self.wrist_stream_period:
@@ -465,11 +465,11 @@ class InspectionBridge(Node):
         return response
 
     def wheel_odometry(self):
-        """Dead-reckon /odom from noisy wheel speeds.
+        """Dead-reckon /odom from noisy wheel speeds
 
         The first call seeds the pose from ground truth, so the odom frame starts
         aligned with map. Slip and additive noise make it drift; ICP keeps
-        publishing the map -> odom correction.
+        publishing the map -> odom correction
         """
         truth = sensor(self.model, self.data, "base_link_position")
         truth_yaw = quat_to_yaw(*sensor(self.model, self.data, "base_link_orientation"))
@@ -630,11 +630,11 @@ def main():
     node = InspectionBridge(model, data, args)
     viewer = None
     if args.viewer:
-        # The viewer is a submodule, so `import mujoco` alone does not expose it.
+        # The viewer is a submodule, so `import mujoco` alone does not expose it
         from mujoco import viewer as mujoco_viewer
 
         def on_key(keycode):
-            # Simulate owns the usual shortcuts; C is free for manual capture.
+            # Simulate owns the usual shortcuts; C is free for manual capture
             if keycode in (ord("c"), ord("C")):
                 node.request_capture_key()
 

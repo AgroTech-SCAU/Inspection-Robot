@@ -46,14 +46,14 @@
            ambient=".15 .15 .16" diffuse=".23 .25 .28" specular=".04 .04 .04" castshadow="false"/>
     <camera name="overview" pos="-3.58 -2.78 3.56" xyaxes=".640 -.768 0  .399 .333 .854" fovy="58"/>
 
-    <!-- 8.4 x 6.0 m inside clear. The tile joints are visual; the wheel surface is flat. -->
+    <!-- 8.4 x 6.0 m inside clear. The tile joints are visual; the wheel surface is flat -->
     <geom name="tiled_floor" type="plane" size="4.25 3.05 .05" material="porcelain" friction=".9 .005 .0001"/>
     <geom name="wall_north" type="box" pos="0 3.05 1.35" size="4.25 .05 1.35" material="wall"/>
     <geom name="wall_south" type="box" pos="0 -3.05 1.35" size="4.25 .05 1.35" material="wall"/>
     <geom name="wall_east" type="box" pos="4.25 0 1.35" size=".05 3 1.35" material="wall"/>
     <geom name="wall_west" type="box" pos="-4.25 0 1.35" size=".05 3 1.35" material="wall"/>
 
-    <!-- Continuous skirting and blind window recesses give distinct room edges. -->
+    <!-- Continuous skirting and blind window recesses give distinct room edges -->
     <geom class="architectural_detail" pos="0 2.991 .055" size="4.20 .009 .055" material="sill"/>
     <geom class="architectural_detail" pos="0 -2.991 .055" size="4.20 .009 .055" material="sill"/>
     <geom class="architectural_detail" pos="4.191 0 .055" size=".009 3 .055" material="sill"/>
@@ -73,7 +73,7 @@
       <geom class="architectural_detail" pos="-.060 -.31 1.025" size=".031 .069 .013" material="frame"/>
     </frame>
 
-    <!-- Both column cross-sections are exactly 0.10 x 0.10 m. -->
+    <!-- Both column cross-sections are exactly 0.10 x 0.10 m -->
     <geom name="pillar_a" type="box" pos="2.65 .36 1.35" size=".05 .05 1.35" material="pillar_paint"/>
     <geom name="pillar_b" type="box" pos="-1.68 1.68 1.35" size=".05 .05 1.35" material="pillar_paint"/>
 

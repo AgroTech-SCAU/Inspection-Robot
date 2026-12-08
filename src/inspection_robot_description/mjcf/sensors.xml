@@ -1,5 +1,5 @@
 <mujocoinclude>
-  <!-- State that the ROS bridge converts into nav_msgs/Odometry and sensor_msgs/Imu. -->
+  <!-- State that the ROS bridge converts into nav_msgs/Odometry and sensor_msgs/Imu -->
   <sensor>
     <gyro name="imu_angular_velocity" site="imu_link"/>
     <accelerometer name="imu_linear_acceleration" site="imu_link"/>

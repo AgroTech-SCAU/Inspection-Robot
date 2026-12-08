@@ -1,4 +1,4 @@
-// Multi-station inspection mission driven by BehaviorTree.CPP.
+// Multi-station inspection mission driven by BehaviorTree.CPP
 //
 // A station config lists a parking pose and exactly three arm poses. The node
 // drives to each station, aligns the chassis, then calls the independent
@@ -489,7 +489,7 @@ public:
     }
     const double sim_now = now().seconds();
     if (sim_now <= 0.0) {
-      // The first /clock message may not have arrived yet when the node starts.
+      // The first /clock message may not have arrived yet when the node starts
       run_requested_ = true;
       return;
     }

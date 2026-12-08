@@ -1,4 +1,4 @@
-"""Smoke tests for the MuJoCo scene and ROS bridge prerequisites."""
+"""Smoke tests for the MuJoCo scene and ROS bridge prerequisites"""
 
 import math
 import sys

@@ -1,4 +1,4 @@
-"""Simulator, RViz and automatic replay of saved manual arm poses."""
+"""Simulator, RViz and automatic replay of saved manual arm poses"""
 
 from pathlib import Path
 
@@ -13,7 +13,7 @@ from nav2_common.launch import RewrittenYaml
 
 def generate_launch_description():
     sim_share = FindPackageShare("inspection_robot_sim")
-    # Arrival heading is not needed; the replay node spins to the saved yaw.
+    # Arrival heading is not needed; the replay node spins to the saved yaw
     params = RewrittenYaml(
         source_file=PathJoinSubstitution([sim_share, "config", "nav2_params.yaml"]),
         param_rewrites={"yaw_goal_tolerance": "3.15"},

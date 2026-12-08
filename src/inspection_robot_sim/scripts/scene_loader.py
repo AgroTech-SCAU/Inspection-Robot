@@ -1,4 +1,4 @@
-"""Shared MuJoCo scene assembly for the inspection robot."""
+"""Shared MuJoCo scene assembly for the inspection robot"""
 
 from pathlib import Path
 from xml.etree import ElementTree as ET

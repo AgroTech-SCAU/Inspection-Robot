@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run or render the inspection robot in its MuJoCo world."""
+"""Run or render the inspection robot in its MuJoCo world"""
 
 import argparse
 import os
@@ -10,7 +10,7 @@ from scene_loader import scene_xml
 
 
 def save_frame(mujoco, model, data, camera, output):
-    # PPM stores the renderer's RGB bytes directly, with no image-library dependency.
+    # PPM stores the renderer's RGB bytes directly, with no image-library dependency
     width, height = 640, 480
     with mujoco.Renderer(model, height=height, width=width) as renderer:
         renderer.update_scene(data, camera=camera)
@@ -39,7 +39,7 @@ def main():
 
     if args.steps is None and args.snapshot is None:
         import mujoco.viewer
-        # A file-backed scene enables the native viewer's initial framing and Reload.
+        # A file-backed scene enables the native viewer's initial framing and Reload
         with TemporaryDirectory(prefix="inspection_robot_") as session:
             entry = Path(session) / "inspection.xml"
             entry.write_text(scene_xml(), encoding="utf-8")

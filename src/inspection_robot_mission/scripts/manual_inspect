@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Manual three-photo inspection workflow.
+"""Manual three-photo inspection workflow
 
 Launching the workflow first drives the robot to the goal of the configured
 station. Once stopped, the MuJoCo window's Control sliders drive the six arm
 joints and the live wrist camera is shown in RViz (``/wrist/image_raw``).
 Press ``C`` in the MuJoCo window to take a photo; the bridge forwards it as
 ``/manual/capture_request``. After three photos this node sends the arm back to
-its home pose.
+its home pose
 """
 
 import math
@@ -147,7 +147,7 @@ class ManualInspect(Node):
         return None if pose is None else pose["yaw"]
 
     def align_to(self, target_yaw):
-        """Rotate in place to face the configured plant."""
+        """Rotate in place to face the configured plant"""
         current = self.current_yaw()
         if current is None:
             return False
@@ -237,7 +237,7 @@ class ManualInspect(Node):
         return True
 
     def wait_ready(self):
-        """Hold the chassis still until the arm state and a settled base arrive."""
+        """Hold the chassis still until the arm state and a settled base arrive"""
         deadline = time.monotonic() + self.settle_timeout + 3.0
         stable_since = None
         while rclpy.ok() and time.monotonic() < deadline:
@@ -259,7 +259,7 @@ class ManualInspect(Node):
         return False
 
     def capture_pose(self, image_path):
-        """Read the joint angles the bridge recorded with the image."""
+        """Read the joint angles the bridge recorded with the image"""
         meta_path = Path(image_path).with_suffix(".yaml")
         try:
             data = yaml.safe_load(meta_path.read_text(encoding="utf-8")) or {}
@@ -314,7 +314,7 @@ class ManualInspect(Node):
         request.folder = self.round_folder
         self.pending_view = request.view
         self.capture_pending = True
-        self.get_logger().info(f"正在拍摄第 {self.photos_taken + 1} 张...")
+        self.get_logger().info(f"正在拍摄第 {self.photos_taken + 1} 张")
         future = self.capture_client.call_async(request)
         future.add_done_callback(self.on_capture_done)
 

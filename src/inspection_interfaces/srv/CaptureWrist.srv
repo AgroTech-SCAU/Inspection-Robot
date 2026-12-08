@@ -1,7 +1,7 @@
-# Capture one wrist frame and return where the camera was looking from.
+# Capture one wrist frame and return where the camera was looking from
 string station
 string view
-# Optional subfolder under records_dir/<station>, e.g. one session per round.
+# Optional subfolder under records_dir/<station>, e.g. one session per round
 string folder
 ---
 bool success

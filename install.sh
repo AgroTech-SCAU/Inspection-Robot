@@ -15,11 +15,11 @@ if [[ -f /etc/os-release ]] && (source /etc/os-release && [[ "$ID" == ubuntu ]])
     is_ubuntu=1
 fi
 
-# 只输出未安装的 Debian 包名，供 apt 使用。
+# 只输出未安装的 Debian 包名，供 apt 使用
 missing_packages() {
     local package status
     for package in "$@"; do
-        # Multi-arch installs print one status line per architecture, so compare the first line only.
+        # Multi-arch installs print one status line per architecture, so compare the first line only
         status="$(dpkg-query -W -f='${Status}\n' "$package" 2>/dev/null | head -n 1 || true)"
         [[ "$status" == "install ok installed" ]] || printf '%s\n' "$package"
     done
@@ -41,7 +41,7 @@ apt_install_missing() {
     "${apt[@]}" install -y --no-install-recommends "${missing[@]}"
 }
 
-# Ubuntu desktop uses GLFW/X11 for the viewer and EGL for camera snapshots.
+# Ubuntu desktop uses GLFW/X11 for the viewer and EGL for camera snapshots
 if (( is_ubuntu )); then
     packages=(libgl1 libegl1 libx11-6 libxrandr2 libxinerama1 libxcursor1 libxi6)
     if ! compgen -G '/usr/share/glvnd/egl_vendor.d/*nvidia*.json' >/dev/null; then
@@ -82,7 +82,7 @@ fi
 
 "$python_bin" -m pip install --disable-pip-version-check --only-binary=mujoco -r "$workspace/requirements.txt"
 
-# 导航、巡检与覆盖模式依赖 ROS 2 工作区；没有 ROS 时仍可直接跑纯 MuJoCo 仿真。
+# 导航、巡检与覆盖模式依赖 ROS 2 工作区；没有 ROS 时仍可直接跑纯 MuJoCo 仿真
 ros_setup="${ROS_SETUP:-}"
 if [[ -z "$ros_setup" ]]; then
     if [[ -n "${ROS_DISTRO:-}" && -f "/opt/ros/$ROS_DISTRO/setup.bash" ]]; then
@@ -93,8 +93,8 @@ if [[ -z "$ros_setup" ]]; then
 fi
 
 if [[ -z "$ros_setup" ]]; then
-    echo "未找到 ROS 2 环境，跳过工作区构建；仅 MuJoCo 仿真可正常使用。" >&2
-    echo "需要导航/巡检时，请先安装 ROS 2 Humble 再重新运行本脚本。" >&2
+    echo "未找到 ROS 2 环境，跳过工作区构建；仅 MuJoCo 仿真可正常使用" >&2
+    echo "需要导航/巡检时，请先安装 ROS 2 Humble 再重新运行本脚本" >&2
 else
     ros_distro="$(basename "$(dirname "$ros_setup")")"
     if (( is_ubuntu )); then
@@ -124,8 +124,8 @@ else
     set -u
 
     if ! command -v colcon >/dev/null; then
-        echo "未找到 colcon，无法构建 ROS 2 工作区。" >&2
-        echo "请安装 colcon（Ubuntu：python3-colcon-common-extensions）后重新运行。" >&2
+        echo "未找到 colcon，无法构建 ROS 2 工作区" >&2
+        echo "请安装 colcon（Ubuntu：python3-colcon-common-extensions）后重新运行" >&2
         exit 1
     fi
 

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Build the prior 3D point-cloud map used by the ICP localizer.
+"""Build the prior 3D point-cloud map used by the ICP localizer
 
 Poses are sampled on the free cells of the 2D occupancy map with enough
 clearance for the chassis, so the prior map only contains space the robot can
 actually occupy. The live bridge and this script share ``lidar3d`` ray casting,
-so the sensor and the map see identical geometry.
+so the sensor and the map see identical geometry
 """
 
 import argparse
@@ -29,7 +29,7 @@ BASE_JOINT = "base_free_joint"
 
 
 def read_pgm(path):
-    """Read the binary P5 occupancy map written by generate_static_map.py."""
+    """Read the binary P5 occupancy map written by generate_static_map.py"""
     raw = path.read_bytes()
     tokens = []
     index = 0
@@ -47,7 +47,7 @@ def read_pgm(path):
 
 
 def map_origin(map_dir):
-    """Origin of the occupancy map, read from the YAML written next to it."""
+    """Origin of the occupancy map, read from the YAML written next to it"""
     for line in (map_dir / "room.yaml").read_text(encoding="utf-8").splitlines():
         if line.startswith("origin:"):
             values = line.split("[", 1)[1].rstrip("]").split(",")
@@ -56,7 +56,7 @@ def map_origin(map_dir):
 
 
 def free_poses(map_dir, spacing=POSE_SPACING, clearance=CLEARANCE):
-    """Grid of reachable (x, y) sensor positions in world coordinates."""
+    """Grid of reachable (x, y) sensor positions in world coordinates"""
     pixels, width, height = read_pgm(map_dir / "room.pgm")
     origin_x, origin_y = map_origin(map_dir)
     free = pixels >= FREE
@@ -69,7 +69,7 @@ def free_poses(map_dir, spacing=POSE_SPACING, clearance=CLEARANCE):
         for col in range(step // 2, width, step):
             if not usable[row, col]:
                 continue
-            # The PGM stores row 0 at the top, i.e. the highest y.
+            # The PGM stores row 0 at the top, i.e. the highest y
             x = origin_x + (col + 0.5) * PIXEL_RESOLUTION
             y = origin_y + (height - row - 0.5) * PIXEL_RESOLUTION
             poses.append((x, y))
@@ -88,7 +88,7 @@ def voxel_downsample(points, voxel=VOXEL):
 def build_map(model, data, site_id, robot_bodies, rays, max_range, poses):
     joint = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, BASE_JOINT)
     address = model.jnt_qposadr[joint]
-    # qpos0 keeps the chassis at its calibrated ride height; only x and y change.
+    # qpos0 keeps the chassis at its calibrated ride height; only x and y change
     home = model.qpos0[address:address + 7].copy()
     chunks = []
     for x, y in poses:

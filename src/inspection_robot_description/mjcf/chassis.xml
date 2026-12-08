@@ -35,7 +35,7 @@
       <freejoint name="base_free_joint"/>
       <inertial pos="0 0 0.06" mass="80" diaginertia="6 8 10"/>
 
-      <!-- CAD frame preserved from the SolidWorks export. Z=0.2 is the nominal base height. -->
+      <!-- CAD frame preserved from the SolidWorks export. Z=0.2 is the nominal base height -->
       <body name="chassis_cad_link" pos="0.247951164 0 0.623785841">
         <geom name="chassis_shell_visual" class="chassis_visual" mesh="chassis_shell_mesh" material="chassis_shell"/>
         <geom name="chassis_tracks_visual" class="chassis_visual" mesh="chassis_tracks_mesh" material="chassis_tracks"/>
@@ -48,7 +48,7 @@
       </body>
 
       <!-- The source CAD carries the equipment plate and lidar bracket as separate parts.
-           Simple frame members connect them to the vehicle in this simulation. -->
+           Simple frame members connect them to the vehicle in this simulation -->
       <geom name="deck_rear_left_post" class="equipment_frame" pos="0.08 0.17 0.4395"/>
       <geom name="deck_rear_right_post" class="equipment_frame" pos="0.08 -0.17 0.4395"/>
       <geom name="deck_front_left_post" class="equipment_frame" pos="0.38 0.17 0.4395"/>
@@ -56,11 +56,11 @@
       <geom name="lidar_support_rail" class="equipment_frame" size="0.018 0.112 0.005" pos="0.399 0 0.618"/>
       <geom name="lidar_support_post" class="equipment_frame" size="0.012 0.020 0.033" pos="0.399 0 0.653"/>
 
-      <!-- The raised proxies clear the floor; the rollers below carry the load. -->
+      <!-- The raised proxies clear the floor; the rollers below carry the load -->
       <geom name="chassis_collision" class="chassis_proxy" type="box" size="0.512 0.389 0.154" pos="0 0 0.052"/>
       <geom name="lidar_deck_collision" class="chassis_proxy" type="box" size="0.216 0.22 0.005" pos="0.245 0 0.619"/>
 
-      <!-- Two powered rollers approximate tracked differential travel on flat tiles. -->
+      <!-- Two powered rollers approximate tracked differential travel on flat tiles -->
       <body name="left_roller" pos="0 0.32 -0.09" childclass="drive_wheel">
         <joint name="left_wheel_joint"/>
         <geom name="left_wheel_collision"/>

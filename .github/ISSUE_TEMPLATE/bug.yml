@@ -21,9 +21,9 @@ body:
     attributes:
       label: 复现步骤
       placeholder: |
-        1. ...
-        2. ...
-        3. ...
+        1. 准备复现环境
+        2. 执行操作
+        3. 记录实际结果
     validations:
       required: true
 
@@ -47,11 +47,11 @@ body:
       label: 环境信息
       description: 根据项目填写 OS、ROS / Runtime、硬件、分支 / Commit、配置文件等
       placeholder: |
-        - OS：
-        - ROS / Runtime：
-        - 硬件：
-        - Branch / Commit：
-        - 关键配置：
+        - OS
+        - ROS / Runtime
+        - 硬件
+        - Branch / Commit
+        - 关键配置
 
   - type: textarea
     id: evidence
