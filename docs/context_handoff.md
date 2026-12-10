@@ -126,9 +126,9 @@ ros2 launch inspection_robot_mission replay_poses.launch.py
 
 ## 4. 关键参数与文件索引
 
-- 世界：`src/inspection_robot_sim/worlds/inspection_room.xml`，8.4 × 6.0 m，柱 `(2.65,0.36)`、`(-1.68,1.68)`，植物 a1..a5 / b1..b4
+- 世界：`src/inspection_robot_sim/worlds/inspection_room.xml`，8.4 × 6.0 m，柱 `(2.12,-1.10)`、`(-1.68,2.62)`，两柱各邻接一组 2×2 花盆
 - 2D 地图：`src/inspection_robot_sim/maps/room.pgm|room.yaml`，0.05 m/px，origin `[-4.2,-3.0,0]`
-- 3D 地图：`src/inspection_robot_sim/maps/room_3d.npz`，38 931 点，0.05 m 体素
+- 3D 地图：`src/inspection_robot_sim/maps/room_3d.npz`，0.05 m 体素，场景移动后重新生成
 - Nav2 参数：`src/inspection_robot_sim/config/nav2_params.yaml`
 - 站点配置：`src/inspection_robot_mission/config/stations.yaml`，group_a/group_b，各三个固定臂姿
 - RViz 配置：`src/inspection_robot_sim/config/inspection.rviz`，已加 `/points`、`/prior_map`、`/coverage_path`

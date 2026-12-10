@@ -28,6 +28,9 @@ from std_msgs.msg import Empty, Float64MultiArray, Header
 from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 
 import lidar3d
+from arm_contact_demo import (
+    CONTACT_LIMIT, CONTACT_THRESHOLD, DISTAL_LINKS, RELEASE_THRESHOLD, ContactTelemetry, ImpedanceArm,
+)
 from scene_loader import scene_xml
 
 WHEEL_RADIUS = 0.11
@@ -58,6 +61,20 @@ WRIST_CAMERA = "wrist_rgb"
 SIM_WORLD_FRAME = "sim_world"
 ARM_TOLERANCE = 0.08
 ARM_STOP_VELOCITY = 0.05
+RIGID_HANDOFF_ERROR = .10
+RIGID_HANDOFF_VELOCITY = .25
+CONTROL_PERIOD = 0.02
+PILLAR_CROSS_MARGIN = .055
+PILLAR_WRIST_PITCH = -27.0
+PILLAR_PASS_PHASES = (
+    "Forward scan", "Column contact", "Wrist yields | contact feedback",
+    "Column clear | distal links past edge", "Rigid final alignment", "Forward photo view",
+)
+PILLAR_PASS_GEOMS = tuple(DISTAL_LINKS)
+DEBUG_DRAW_FLAGS = [int(getattr(mujoco.mjtVisFlag, "mjVIS_" + name)) for name in (
+    "ACTUATOR", "ACTIVATION", "JOINT", "CONVEXHULL", "INERTIA", "SCLINERTIA",
+    "BODYBVH", "MESHBVH", "ISLAND", "CONTACTFORCE", "CONTACTPOINT", "TRANSPARENT",
+)]
 
 
 def rpy_to_quat(roll, pitch, yaw):
@@ -198,6 +215,16 @@ class InspectionBridge(Node):
         self.arm_actuators = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_ACTUATOR, name)
                               for name in ARM_ACTUATORS]
         self.arm_joints = self.joints[:6]
+        self.arm_limits = model.jnt_range[self.arm_joints]
+        self.steps_per_cycle = max(1, round(CONTROL_PERIOD / model.opt.timestep))
+        self.tick = 0
+        self.arm = None
+        self.contact_telemetry = None
+        self.arm_phase = "Idle"
+        self.compliant = False
+        self.pillar_force = 0.0
+        self.pillar_geom = ""
+        self.waist = model.body("link1-2").id
         self.wrist_camera = mujoco.mj_name2id(
             model, mujoco.mjtObj.mjOBJ_CAMERA, WRIST_CAMERA)
         self.renderer = None
@@ -208,6 +235,7 @@ class InspectionBridge(Node):
         self.last_wrist_publish = -1.0
         self.key_capture_requested = False
 
+        self.declare_parameter("contact_demo", False)
         self.declare_parameter("publish_clock", True)
         self.declare_parameter("scan_beams", args.scan_beams)
         self.declare_parameter("max_range", args.max_range)
@@ -248,6 +276,12 @@ class InspectionBridge(Node):
         self.arm_max_speed = float(self.get_parameter("arm_max_speed").value)
         self.records_dir = Path(self.get_parameter("records_dir").value).expanduser().resolve()
 
+        if self.get_parameter("contact_demo").value:
+            self.arm = ImpedanceArm(model, data, self.arm_joints, self.arm_actuators)
+            self.pass_geoms = [model.geom(name).id for name in PILLAR_PASS_GEOMS]
+            self.contact_telemetry = ContactTelemetry(self.records_dir)
+            self.get_logger().info("触柱演示已启用：SerialArm-Core 关节阻抗，MuJoCo 接触力反馈")
+
         self.clock_pub = self.create_publisher(Clock, "/clock", 10)
         self.odom_pub = self.create_publisher(Odometry, "/odom", 10)
         self.imu_pub = self.create_publisher(Imu, "/imu", qos_profile_sensor_data)
@@ -277,11 +311,59 @@ class InspectionBridge(Node):
         # The arm service blocks the main loop, so the viewer is refreshed here
         # as well to keep the intermediate motion visible
         if self.viewer is not None:
+            if self.arm is not None:
+                with self.viewer.lock():
+                    self.viewer.opt.flags[DEBUG_DRAW_FLAGS] = False
+                    self.viewer.opt.geomgroup[3] = False
             self.viewer.sync()
+
+    def advance(self, watch_column=False):
+        point = None
+        outward = None
+        force = 0.0
+        geom = ""
+        for _ in range(self.steps_per_cycle):
+            if self.arm is None:
+                mujoco.mj_step(self.model, self.data)
+            else:
+                self.arm.step(self.compliant)
+                current, current_point, current_geom, current_outward = self.arm.pillar_contact()
+                if current > force:
+                    force, point, geom, outward = current, current_point, current_geom, current_outward
+        self.pillar_force = force
+        self.pillar_geom = geom
+        self.pillar_point = point
+        self.pillar_outward = outward
+        if watch_column and force >= CONTACT_THRESHOLD:
+            self.arm_phase = "Column contact"
+        if self.contact_telemetry is not None:
+            ref = self.arm.reference
+            pos = self.arm_positions()
+            pitch = self.camera_pitch(self.data)
+            link = geom or self.contact_telemetry.last_contact_geom
+            gap = None
+            clearance = None
+            if self.arm_phase in PILLAR_PASS_PHASES:
+                clearance = self.distal_crossing_clearance(self.data)
+                if link in DISTAL_LINKS:
+                    gap = max(0.0, mujoco.mj_geomDistance(
+                        self.model, self.data, self.model.geom(link).id, self.arm.pillar, .50, None))
+            sampled = self.contact_telemetry.observe(
+                self.data.time, self.arm_phase, self.compliant, force, point, geom, ref, pos,
+                pitch, self.camera_yaw_offset(), gap, clearance)
+            if sampled and self.viewer is not None:
+                self.contact_telemetry.display(
+                    self.viewer, self.data.time, self.arm_phase, self.compliant, force, ref, pos)
+        self.publish(sim_stamp(self.data.time), with_scan=(self.tick % 5 == 0),
+                     with_cloud=(self.tick % 10 == 0))
+        self.sync_viewer()
+        self.tick += 1
 
     def on_cmd(self, message):
         self.cmd = (message.linear.x, message.angular.z)
         self.cmd_time = time.monotonic()
+        if abs(message.linear.x) + abs(message.angular.z) > .01:
+            self.arm_phase = "Base navigating"
 
     def request_capture_key(self):
         # Set by the MuJoCo window's key callback (C), polled by the main loop
@@ -299,9 +381,8 @@ class InspectionBridge(Node):
         if target.shape != (6,) or not np.all(np.isfinite(target)):
             self.get_logger().warn("机械臂目标需要 6 个有限关节角")
             return
-        low = self.model.actuator_ctrlrange[self.arm_actuators, 0]
-        high = self.model.actuator_ctrlrange[self.arm_actuators, 1]
-        self.data.ctrl[self.arm_actuators] = np.clip(target, low, high)
+        low, high = self.arm_limits.T
+        self.set_arm_reference(np.clip(target, low, high))
 
     def drive(self):
         linear, angular = self.cmd
@@ -328,7 +409,7 @@ class InspectionBridge(Node):
 
     def publish_wrist(self, stamp):
         """Stream the wrist camera so the manual workflow can preview it"""
-        if self.wrist_stream_period <= 0.0:
+        if self.wrist_stream_period <= 0.0 or not self.wrist_pub.get_subscription_count():
             return
         if self.data.time - self.last_wrist_publish < self.wrist_stream_period:
             return
@@ -349,65 +430,237 @@ class InspectionBridge(Node):
         image.data = pixels.tobytes()
         self.wrist_pub.publish(image)
 
+    def arm_reference(self):
+        return self.arm.reference if self.arm is not None else self.data.ctrl[self.arm_actuators]
+
+    def set_arm_reference(self, target):
+        if self.arm is None:
+            self.data.ctrl[self.arm_actuators] = target
+        else:
+            self.arm.reference[:] = target
+
+    def can_finish_rigid(self, error, speed):
+        return (error < RIGID_HANDOFF_ERROR and speed < RIGID_HANDOFF_VELOCITY
+                and self.pillar_force < RELEASE_THRESHOLD)
+
+    def move_arm(self, target, timeout, speed_limit, tolerance=ARM_TOLERANCE, finish_rigid=True):
+        self.compliant = self.arm is not None
+        deadline = time.monotonic() + timeout
+        settled = 0
+        origin = self.arm_reference().copy()
+        started = self.data.time
+        delta = target - origin
+        distance = float(np.abs(delta).max())
+        duration = 1.5 * distance / speed_limit if speed_limit > 0.0 else 0.0
+        error = float(np.abs(self.arm_positions() - target).max())
+        speed = self.arm_peak_velocity()
+        while time.monotonic() < deadline and rclpy.ok():
+            start = time.perf_counter()
+            if self.arm is not None and duration > 0.0:
+                fraction = min((self.data.time - started + CONTROL_PERIOD) / duration, 1.0)
+                progress = self.ease_motion(fraction)
+                reference = origin + progress * delta
+                self.set_arm_reference(reference)
+            else:
+                current = self.arm_reference()
+                step = speed_limit * CONTROL_PERIOD
+                self.set_arm_reference(current + np.clip(target - current, -step, step)
+                                       if step > 0.0 else target)
+            self.advance()
+            error = float(np.abs(self.arm_positions() - target).max())
+            speed = self.arm_peak_velocity()
+            arrived = self.arm is None or np.max(np.abs(self.arm_reference() - target)) < 1e-5
+            if arrived and finish_rigid and self.compliant and self.can_finish_rigid(error, speed):
+                self.compliant = False
+                settled = 0
+            elif arrived and (not finish_rigid or not self.compliant):
+                settled = settled + 1 if error < tolerance and speed < ARM_STOP_VELOCITY else 0
+            if settled >= 3:
+                break
+            time.sleep(max(0.0, CONTROL_PERIOD - (time.perf_counter() - start)))
+        return settled >= 3, error, speed
+
+    def set_viewer_camera(self, close=False):
+        if self.viewer is None:
+            return
+        with self.viewer.lock():
+            self.viewer.cam.lookat[:] = (1.88, -.88, .88) if close else (0.0, 0.0, .35)
+            self.viewer.cam.distance = 1.68 if close else 9.3
+            self.viewer.cam.azimuth = 290 if close else 54
+            self.viewer.cam.elevation = -64 if close else -54
+            self.viewer.opt.flags[mujoco.mjtVisFlag.mjVIS_TRANSPARENT] = False
+
+    def probe_pillar(self, response):
+        if self.arm is None:
+            response.pillar_clear = True
+            response.message = "触柱演示未启用"
+            return response
+
+        mount = self.data.body("arm_mount")
+        heading = quat_to_yaw(*mount.xquat)
+        pillar = self.data.geom_xpos[self.arm.pillar, :2]
+        flowers = (self.data.body("pot_a1").xpos[:2] + self.data.body("pot_a4").xpos[:2]) / 2.0
+        bearing = self.relative_bearing(mount.xpos[:2], pillar, heading)
+        photo_heading = self.relative_bearing(mount.xpos[:2], flowers, heading)
+        stowed = self.arm_reference().copy()
+        approach = np.array((bearing - .38, 1.91, 1.35, 0., 0., 0.))
+        approach[3] = self.forward_wrist(approach)
+
+        self.set_viewer_camera(close=True)
+        self.contact_telemetry.begin_probe()
+        self.arm_phase = "Open forward"
+        opened, _, _ = self.move_arm(approach, 6.0, .85, tolerance=.025, finish_rigid=False)
+        if opened:
+            self.compliant = True
+            self.arm_phase = "Forward scan"
+            touched, cleared, settled = self.scan_past_column(approach, photo_heading)
+        else:
+            touched, cleared, settled = "", False, False
+
+        if settled:
+            self.arm_phase = "Forward photo view"
+            response.pillar_clear = True
+            response.success = True
+            clearance = self.distal_crossing_clearance(self.data)
+            response.message = (
+                f"{DISTAL_LINKS[touched]} 触柱后继续扫动，腕部越过柱边 {clearance:.3f} m")
+        else:
+            self.arm_phase = "Retract from column"
+            retreated, _, _ = self.move_arm(stowed, 11.0, .40, tolerance=.035)
+            response.pillar_clear = retreated and self.pillar_force < RELEASE_THRESHOLD
+            response.message = "过柱取景未完成，已收臂" if response.pillar_clear else "过柱取景未完成"
+        self.get_logger().info(
+            f"{response.message}，接触 {touched or '-'}，"
+            f"过柱 {cleared}，峰值 {self.contact_telemetry.peak_force:.2f} N")
+        return response
+
+    @staticmethod
+    def relative_bearing(origin, target, heading):
+        delta = target - origin
+        angle = math.atan2(delta[1], delta[0]) - heading
+        return math.atan2(math.sin(angle), math.cos(angle))
+
+    @staticmethod
+    def ease_motion(fraction):
+        return fraction * fraction * (3.0 - 2.0 * fraction)
+
+    @staticmethod
+    def forward_wrist(target):
+        # With J5/J6 centered, the optical axis follows the waist. The camera
+        # mount already tilts the optical axis down by 15 degrees.
+        return target[1] - target[2] + math.radians(PILLAR_WRIST_PITCH + 15.0)
+
+    def camera_pitch(self, data):
+        forward_z = -data.cam_xmat[self.wrist_camera, 8]
+        return math.degrees(math.asin(np.clip(forward_z, -1.0, 1.0)))
+
+    def camera_yaw_offset(self):
+        forward = -self.data.cam_xmat[self.wrist_camera].reshape(3, 3)[:2, 2]
+        waist = self.data.xmat[self.waist].reshape(3, 3)[:2, 0]
+        cross = waist[0] * forward[1] - waist[1] * forward[0]
+        return math.degrees(math.atan2(cross, waist @ forward))
+
+    def wrist_release_direction(self, geom):
+        linear = np.zeros((3, self.model.nv))
+        mujoco.mj_jac(
+            self.model, self.data, linear, None, self.pillar_point, self.model.geom_bodyid[geom])
+        dofs = self.arm.dof[3:5]
+        direction = self.pillar_outward @ linear[:, dofs]
+        return direction / max(np.linalg.norm(direction), .001)
+
+    def distal_crossing_clearance(self, data):
+        # Signed clearance beyond the north face, including the full bounds of the gripper and camera.
+        row = data.geom_xmat[self.pass_geoms].reshape(-1, 3, 3)[:, 1]
+        bounds = self.model.geom_aabb[self.pass_geoms]
+        nearest = data.geom_xpos[self.pass_geoms, 1] + np.einsum("ij,ij->i", row, bounds[:, :3])
+        nearest -= np.einsum("ij,ij->i", np.abs(row), bounds[:, 3:])
+        far_edge = data.geom_xpos[self.arm.pillar, 1] + self.model.geom_size[self.arm.pillar, 1]
+        return float(nearest.min() - far_edge)
+
+    def scan_past_column(self, start, photo_heading):
+        goal = start.copy()
+        goal[:3] = (photo_heading, start[1] + .055, start[2] + .055)
+        goal[3] = self.forward_wrist(goal)
+        sweep_time = max(3.0, 1.5 * (goal[0] - start[0]) / .27)
+        started = self.data.time
+        offset = np.zeros(2)
+        contact_link = ""
+        cleared = False
+        settled = 0
+        while rclpy.ok() and self.data.time - started < sweep_time + 3.0:
+            tick = time.perf_counter()
+            elapsed = self.data.time - started + CONTROL_PERIOD
+            progress = self.ease_motion(min(elapsed / sweep_time, 1.0))
+            nominal = start + progress * (goal - start)
+            reference = nominal.copy()
+            reference[3:5] += offset
+            self.set_arm_reference(np.clip(reference, *self.arm_limits.T))
+            self.advance(watch_column=not contact_link)
+            if self.pillar_force >= CONTACT_LIMIT:
+                break
+            if self.pillar_force >= CONTACT_THRESHOLD and self.pillar_geom in DISTAL_LINKS:
+                if not contact_link:
+                    contact_link = self.pillar_geom
+                    self.get_logger().info(
+                        f"{DISTAL_LINKS[contact_link]} 真实触柱：法向力 {self.pillar_force:.2f} N")
+                self.arm_phase = "Wrist yields | contact feedback"
+                direction = self.wrist_release_direction(self.model.geom(self.pillar_geom).id)
+                offset += CONTROL_PERIOD * min(1.35, .38 * self.pillar_force) * direction
+                offset = np.clip(offset, (-.13, -.90), (.13, .90))
+            past_column = self.distal_crossing_clearance(self.data) >= PILLAR_CROSS_MARGIN
+            unloaded = self.pillar_force < RELEASE_THRESHOLD
+            if contact_link and past_column and unloaded:
+                if not cleared:
+                    self.arm_phase = "Column clear | distal links past edge"
+                    cleared = True
+                offset *= math.exp(-CONTROL_PERIOD / .30)
+            if cleared and progress >= 1.0 and past_column and unloaded:
+                error = float(np.abs(goal - self.arm_positions()).max())
+                speed = self.arm_peak_velocity()
+                if self.compliant and np.linalg.norm(offset) < .06 and self.can_finish_rigid(error, speed):
+                    self.compliant = False
+                    self.arm_phase = "Rigid final alignment"
+                    offset.fill(0.0)
+                elif not self.compliant:
+                    ready = error < .03 and speed < ARM_STOP_VELOCITY
+                    settled = settled + 1 if ready else 0
+                    if settled >= 3:
+                        return contact_link, cleared, True
+            else:
+                settled = 0
+            time.sleep(max(0.0, CONTROL_PERIOD - (time.perf_counter() - tick)))
+        return contact_link, cleared, False
+
     def on_set_arm_pose(self, request, response):
         target = np.asarray(request.positions, dtype=float)
         response.success = False
         if target.shape != (6,) or not np.all(np.isfinite(target)):
             response.message = "需要 6 个有限关节角"
             return response
-        low = self.model.actuator_ctrlrange[self.arm_actuators, 0]
-        high = self.model.actuator_ctrlrange[self.arm_actuators, 1]
+        low, high = self.arm_limits.T
         if np.any(target < low) or np.any(target > high):
             response.message = "目标超出关节限位"
             return response
 
-        timeout = min(max(float(request.timeout), 0.5), 10.0)
         self.cmd = (0.0, 0.0)
         self.cmd_time = time.monotonic()
         self.data.ctrl[self.left_actuator] = 0.0
         self.data.ctrl[self.right_actuator] = 0.0
-        if self.arm_max_speed <= 0.0:
-            self.data.ctrl[self.arm_actuators] = target
+        if request.probe_pillar:
+            return self.probe_pillar(response)
 
-        cycle = 0.02
-        steps = max(1, round(cycle / self.model.opt.timestep))
-        deadline = time.monotonic() + timeout
-        next_wall = time.perf_counter()
-        tick = 0
-        settled = 0
-        error = float(np.abs(self.arm_positions() - target).max())
-        speed = self.arm_peak_velocity()
-        while time.monotonic() < deadline:
-            if self.arm_max_speed > 0.0:
-                current = self.data.ctrl[self.arm_actuators]
-                step = self.arm_max_speed * cycle
-                self.data.ctrl[self.arm_actuators] = current + np.clip(
-                    target - current, -step, step)
-            for _ in range(steps):
-                mujoco.mj_step(self.model, self.data)
-            self.publish(sim_stamp(self.data.time), with_scan=(tick % 5 == 0),
-                         with_cloud=(tick % 10 == 0))
-            self.sync_viewer()
-            tick += 1
-            error = float(np.abs(self.arm_positions() - target).max())
-            speed = self.arm_peak_velocity()
-            if error < ARM_TOLERANCE and speed < ARM_STOP_VELOCITY:
-                settled += 1
-            else:
-                settled = 0
-            if settled >= 3:
-                break
-            next_wall += cycle
-            delay = next_wall - time.perf_counter()
-            if delay > 0:
-                time.sleep(delay)
-            else:
-                next_wall = time.perf_counter()
-
-        response.success = settled >= 3
+        timeout = min(max(float(request.timeout), 0.5), 10.0)
+        stowing = bool(np.allclose(target, 0.0))
+        self.arm_phase = "Stowing" if stowing else "Move to photo pose"
+        response.success, error, speed = self.move_arm(target, timeout, self.arm_max_speed)
+        response.pillar_clear = self.pillar_force < RELEASE_THRESHOLD
         response.message = f"关节误差 {error:.3f} rad，最大关节速度 {speed:.3f} rad/s"
         if not response.success:
             self.get_logger().warn(f"机械臂未到位：{response.message}")
+        if stowing and response.success:
+            self.arm_phase = "Arm stowed"
+            if self.arm is not None:
+                self.set_viewer_camera()
         return response
 
     def on_capture_wrist(self, request, response):
@@ -417,6 +670,7 @@ class InspectionBridge(Node):
             mujoco.mj_forward(self.model, self.data)
             pixels = self.render_wrist()
             stamp = sim_stamp(self.data.time)
+            self.arm_phase = f"Capture {safe_name(request.station)}/{safe_name(request.view)}"
             station_dir = self.records_dir / safe_name(request.station)
             if request.folder:
                 station_dir = station_dir / safe_name(request.folder)
@@ -638,14 +892,15 @@ def main():
             if keycode in (ord("c"), ord("C")):
                 node.request_capture_key()
 
-        viewer = mujoco_viewer.launch_passive(model, data, key_callback=on_key)
+        viewer = mujoco_viewer.launch_passive(
+            model, data, key_callback=on_key,
+            show_left_ui=node.arm is None, show_right_ui=node.arm is None)
         node.attach_viewer(viewer)
-        node.get_logger().info(
-            "MuJoCo 窗口：Control 滑动条控制机械臂，按 C 拍照")
-    cycle = 0.02
-    steps = max(1, round(cycle / model.opt.timestep))
+        if node.arm is not None:
+            node.set_viewer_camera()
+        else:
+            node.get_logger().info("MuJoCo 窗口：Control 滑动条控制机械臂，按 C 拍照")
     next_wall = time.perf_counter()
-    tick = 0
 
     try:
         while rclpy.ok():
@@ -659,22 +914,21 @@ def main():
                 now = time.perf_counter()
             if now - next_wall > 0.25:
                 next_wall = now
-            next_wall += cycle
+            next_wall += CONTROL_PERIOD
 
             node.drive()
-            for _ in range(steps):
-                mujoco.mj_step(model, data)
+            node.advance()
             rclpy.spin_once(node, timeout_sec=0)
             node.poll_capture_key()
-            node.publish(sim_stamp(data.time), with_scan=(tick % 5 == 0),
-                         with_cloud=(tick % 10 == 0))
-            node.sync_viewer()
-            tick += 1
     finally:
         if viewer is not None:
             viewer.close()
+        if node.contact_telemetry is not None:
+            node.contact_telemetry.close()
+            node.arm.close()
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 
 if __name__ == "__main__":

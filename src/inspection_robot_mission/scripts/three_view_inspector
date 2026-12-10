@@ -27,6 +27,7 @@ VIEW_COUNT = 3
 class ThreeViewInspector(Node):
     def __init__(self):
         super().__init__("three_view_inspector")
+        self.declare_parameter("contact_demo", False)
         self.declare_parameter("settle_timeout", 5.0)
         self.declare_parameter("arm_timeout", 8.0)
         self.declare_parameter("capture_timeout", 10.0)
@@ -35,6 +36,7 @@ class ThreeViewInspector(Node):
         self.declare_parameter("max_angular", 0.05)
         self.declare_parameter("home_pose", [0.0] * 6)
 
+        self.contact_demo = self.get_parameter("contact_demo").value
         self.settle_timeout = float(self.get_parameter("settle_timeout").value)
         self.arm_timeout = float(self.get_parameter("arm_timeout").value)
         self.capture_timeout = float(self.get_parameter("capture_timeout").value)
@@ -111,6 +113,14 @@ class ThreeViewInspector(Node):
             return False, response.message
         return True, ""
 
+    def probe_pillar(self):
+        request = SetArmPose.Request()
+        request.probe_pillar = True
+        result = self.call_service(self.arm_client, request, 25.0)
+        if result is None:
+            return False, False, "触柱演示服务超时"
+        return result.success, result.pillar_clear, result.message
+
     def capture(self, station, view):
         request = CaptureWrist.Request()
         request.station = station
@@ -147,17 +157,25 @@ class ThreeViewInspector(Node):
 
         self.get_logger().info(f"开始三视角巡检：{request.station}")
         errors = []
+        can_stow = True
 
         try:
             for index, view in enumerate(view_names):
                 pose = poses[index * 6:(index + 1) * 6]
-                moved = False
-                for attempt in range(2):
-                    moved, error = self.move_arm(pose)
-                    if moved:
-                        break
-                    self.get_logger().warn(
-                        f"{request.station}/{view} 第 {attempt + 1} 次伸臂失败：{error}")
+                if self.contact_demo and request.station == "group_a" and view == "right":
+                    moved, can_stow, message = self.probe_pillar()
+                    if not moved:
+                        response.success = False
+                        response.message = message
+                        self.get_logger().error(message)
+                        return response
+                else:
+                    for attempt in range(2):
+                        moved, error = self.move_arm(pose)
+                        if moved:
+                            break
+                        self.get_logger().warn(
+                            f"{request.station}/{view} 第 {attempt + 1} 次伸臂失败：{error}")
                 if not moved:
                     errors.append(f"{view}: 伸臂失败")
                     continue
@@ -180,7 +198,7 @@ class ThreeViewInspector(Node):
                     f"{request.station}/{view} → {result.image_path}")
         finally:
             # A failed move can still have left the arm away from home
-            if self.post_retract:
+            if self.post_retract and can_stow:
                 response.arm_stowed, error = self.move_arm(stow_pose)
                 if not response.arm_stowed:
                     errors.append(f"收臂失败: {error}")

@@ -30,6 +30,7 @@ def generate_launch_description():
         launch_arguments={
             "records_dir": records_dir,
             "viewer": LaunchConfiguration("viewer"),
+            "contact_demo": LaunchConfiguration("contact_demo"),
         }.items())
 
     map_server = Node(
@@ -97,6 +98,8 @@ def generate_launch_description():
             description="Nav2 参数文件"),
         DeclareLaunchArgument(
             "use_rviz", default_value="false", description="是否打开 RViz"),
+        DeclareLaunchArgument(
+            "contact_demo", default_value="false", description="启用 SerialArm-Core 触柱与实时误差演示"),
         DeclareLaunchArgument(
             "viewer", default_value="false",
             description="是否打开 MuJoCo 交互窗口"),

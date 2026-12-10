@@ -74,66 +74,60 @@
     </frame>
 
     <!-- Both column cross-sections are exactly 0.10 x 0.10 m -->
-    <geom name="pillar_a" type="box" pos="2.65 .36 1.35" size=".05 .05 1.35" material="pillar_paint"/>
-    <geom name="pillar_b" type="box" pos="-1.68 1.68 1.35" size=".05 .05 1.35" material="pillar_paint"/>
+    <!-- The aisle-side column projects past the four-pot group -->
+    <geom name="pillar_a" type="box" pos="2.12 -1.10 1.35" size=".05 .05 1.35" material="pillar_paint" rgba=".90 .57 .22 1"/>
+    <geom name="pillar_b" type="box" pos="-1.68 2.62 1.35" size=".05 .05 1.35" material="pillar_paint"/>
 
-    <body name="pot_a1" pos="1.98 0.16 0" euler="0 0 0.5">
+    <body name="pot_a1" pos="2.37 -0.46 0" euler="0 0 0.5">
       <geom name="pot_a1_collision" class="pot_collision"/>
       <geom class="pot_ceramic" material="clay"/>
       <geom class="pot_lip" material="clay"/>
       <geom class="soil_surface"/>
       <frame pos="0 0 .283"><attach model="calathea" body="plant" prefix="a1_"/></frame>
     </body>
-    <body name="pot_a2" pos="2.19 -0.36 0" euler="0 0 -0.2">
+    <body name="pot_a2" pos="2.37 -0.91 0" euler="0 0 -0.2">
       <geom name="pot_a2_collision" class="pot_collision"/>
       <geom class="pot_ceramic" material="chalk"/>
       <geom class="pot_lip" material="chalk"/>
       <geom class="soil_surface"/>
       <frame pos="0 0 .283"><attach model="daisy" body="plant" prefix="a2_"/></frame>
     </body>
-    <body name="pot_a3" pos="2.28 0.80 0" euler="0 0 2.9">
+    <body name="pot_a3" pos="2.82 -0.46 0" euler="0 0 2.9">
       <geom name="pot_a3_collision" class="pot_collision"/>
       <geom class="pot_ceramic" material="sand"/>
       <geom class="pot_lip" material="sand"/>
       <geom class="soil_surface"/>
       <frame pos="0 0 .283"><attach model="dracaena" body="plant" prefix="a3_"/></frame>
     </body>
-    <body name="pot_a4" pos="2.83 -0.12 0" euler="0 0 1.7">
+    <body name="pot_a4" pos="2.82 -0.91 0" euler="0 0 1.7">
       <geom name="pot_a4_collision" class="pot_collision"/>
       <geom class="pot_ceramic" material="clay"/>
       <geom class="pot_lip" material="clay"/>
       <geom class="soil_surface"/>
       <frame pos="0 0 .283"><attach model="anthurium" body="plant" prefix="a4_"/></frame>
     </body>
-    <body name="pot_a5" pos="2.94 0.78 0" euler="0 0 0.85">
-      <geom name="pot_a5_collision" class="pot_collision"/>
-      <geom class="pot_ceramic" material="chalk"/>
-      <geom class="pot_lip" material="chalk"/>
-      <geom class="soil_surface"/>
-      <frame pos="0 0 .283"><attach model="calathea" body="plant" prefix="a5_"/></frame>
-    </body>
-    <body name="pot_b1" pos="-2.27 1.61 0" euler="0 0 1.4">
+    <body name="pot_b1" pos="-1.75 2.36 0" euler="0 0 1.4">
       <geom name="pot_b1_collision" class="pot_collision"/>
       <geom class="pot_ceramic" material="sand"/>
       <geom class="pot_lip" material="sand"/>
       <geom class="soil_surface"/>
       <frame pos="0 0 .283"><attach model="anthurium" body="plant" prefix="b1_"/></frame>
     </body>
-    <body name="pot_b2" pos="-1.97 2.14 0" euler="0 0 2.0">
+    <body name="pot_b2" pos="-1.30 2.36 0" euler="0 0 2.0">
       <geom name="pot_b2_collision" class="pot_collision"/>
       <geom class="pot_ceramic" material="clay"/>
       <geom class="pot_lip" material="clay"/>
       <geom class="soil_surface"/>
       <frame pos="0 0 .283"><attach model="dracaena" body="plant" prefix="b2_"/></frame>
     </body>
-    <body name="pot_b3" pos="-1.39 2.15 0" euler="0 0 -0.42">
+    <body name="pot_b3" pos="-1.75 1.91 0" euler="0 0 -0.42">
       <geom name="pot_b3_collision" class="pot_collision"/>
       <geom class="pot_ceramic" material="chalk"/>
       <geom class="pot_lip" material="chalk"/>
       <geom class="soil_surface"/>
       <frame pos="0 0 .283"><attach model="daisy" body="plant" prefix="b3_"/></frame>
     </body>
-    <body name="pot_b4" pos="-1.09 1.53 0" euler="0 0 0.13">
+    <body name="pot_b4" pos="-1.30 1.91 0" euler="0 0 0.13">
       <geom name="pot_b4_collision" class="pot_collision"/>
       <geom class="pot_ceramic" material="clay"/>
       <geom class="pot_lip" material="clay"/>

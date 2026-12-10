@@ -21,7 +21,7 @@ Python 依赖安装在当前工作区的 `.venv/`，安装结束会加载整套�
 
 [依赖版本](requirements.txt)
 
-启动后会打开 MuJoCo 原生窗口，房间内有两根截面为 10 × 10 cm 的柱，旁边分别摆放五盆和四盆植物，直接启动源码场景无需构建 ROS 包
+启动后会打开 MuJoCo 原生窗口，房间内有两根截面为 10 × 10 cm 的柱，每根柱的一侧各有一个紧邻的 2×2 花盆群，直接启动源码场景无需构建 ROS 包
 
 ### 已有 MuJoCo 环境
 
@@ -60,7 +60,7 @@ MUJOCO_PYTHON=/path/to/venv/bin/python ./launch.sh
 | `MUJOCO_PYTHON` | 启动时直接指定已安装 MuJoCo 的 Python |
 | [底盘装配](src/inspection_robot_description/mjcf/chassis.xml) | 修改 `arm_mount` 调整机械臂安装位置，履带外形来自 CAD，平地运动由差速滚轮近似 |
 | [场景布局](src/inspection_robot_sim/worlds/inspection_room.xml) | 调整承重柱、花盆位置和全景相机，柱与盆体参加物理碰撞 |
-| [机械臂执行器](src/inspection_robot_description/mjcf/arm_actuators.xml) | 当前六轴使用 MuJoCo 位置伺服，SerialArm-Core 的 MIT 阻抗控制安排在后续阶段 |
+| [机械臂执行器](src/inspection_robot_description/mjcf/arm_actuators.xml) | 普通仿真用 MuJoCo 位置伺服，触柱演示使用 SerialArm-Core 的 MIT 关节阻抗 |
 
 ## 启动全自主巡检
 
@@ -85,6 +85,37 @@ ros2 launch inspection_robot_mission inspection_mission.launch.py \
 转向完成后按实测朝向复核，仍有偏差时最多再纠偏两次，转向失败或最终朝向超差会跳过该站
 
 三视角服务超时或收臂无法确认时，本轮中止，底盘留在现场，检查机械臂状态后重启任务节点再运行
+
+### 自主巡检与柔顺触柱演示
+
+先按 [SerialArm-Core](https://github.com/Kaede-Rei/SerialArm-Core) 的说明构建并安装独立 SDK，将安装前缀传给安装脚本，目录中应有 `include/serial_arm` 与 `lib/libserial_arm_core.so`
+
+```bash
+SERIAL_ARM_CORE_PREFIX=/path/to/serial-arm-core-install ./install.sh
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+source .venv/bin/activate
+
+ros2 launch inspection_robot_mission inspection_mission.launch.py \
+  contact_demo:=true viewer:=true \
+  records_dir:="$PWD/inspection_records/column_$(date +%Y%m%d_%H%M%S)"
+```
+
+A 区停车后先把腕部相机对齐机械臂前向并下俯 27°，再向花盆群连续扫动，远端实触柱时，J1 至 J3 继续扫动，接触力通过腕部雅可比使 J4 和 J5 让步，Link 4 至 Link 6、夹爪与相机外壳全部越过柱子远侧面至少 55 mm 且法向力卸载后，腕部在扫动中平滑回正，A 区右侧照片直接用这次扫动结束时的朝前姿态采集，之后拍正面和左侧，收臂后巡检 B 区并返航
+
+固定斜俯视窗口实时显示真实接触点、六轴跟踪误差、关节角位移、镜头俯仰、镜头相对腰轴的水平偏角、法向力趋势和整段远端到柱子远侧面的有符号距离
+
+`arm_contact.csv` 记录关节参考与实测角、误差、镜头角度、法向力、接触几何体与接触点，`distal_pass_m` 大于零表示远端几何边界已经过柱，拍摄记录和返航清单写入同一目录
+
+### SerialArm-Core 在仿真中的接口
+
+[适配层](src/inspection_robot_sim/src/serial_arm_mujoco.cpp) 链接独立 SDK 的 `libserial_arm_core.so`，每个物理步把 MuJoCo 的六轴角度、速度、执行器力矩与模型偏置力矩交给 `serial_arm::JointCtrller`，并通过 `set_cmd` 推送关节参考角，Core 依照模式给出 MIT 参考角、速度、前馈力矩和增益，适配层用这些量合成关节力矩并写回 MuJoCo
+
+伸臂、扫动、取景移位和收臂的运动阶段使用 `COMPLIANT` 配置，六轴增益来自 DM-Arm 真机柔顺测试，接近最终位姿且关节降速后，切换到 `RIGID` 追踪剩余误差并保持到位姿态
+
+桥接层根据真实接触法向更新 J4 和 J5 的退让偏移，整段腕部越过柱边且卸载后开始回正，扫动参考走完、腕部回正偏移降到 0.06 rad 以内，且关节实际误差和速度达到切换条件后，才启用刚性对位
+
+仿真阻抗增益见 [dm_arm_impedance.yaml](src/inspection_robot_sim/config/dm_arm_impedance.yaml)
 
 ### 其他启动方式
 

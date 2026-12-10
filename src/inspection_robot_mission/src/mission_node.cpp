@@ -121,6 +121,7 @@ struct StationConfig
   double x = 0.0;
   double y = 0.0;
   double yaw = 0.0;
+  double approach_distance = 0.0;
   bool has_face_yaw = false;
   double face_yaw = 0.0;
   std::vector<ViewConfig> views;
@@ -160,6 +161,12 @@ std::vector<StationConfig> load_stations(const std::string & path)
     station.x = goal["x"] ? goal["x"].as<double>() : 0.0;
     station.y = goal["y"] ? goal["y"].as<double>() : 0.0;
     station.yaw = goal["yaw"] ? goal["yaw"].as<double>() : 0.0;
+    if (node["approach_distance"]) {
+      station.approach_distance = node["approach_distance"].as<double>();
+      if (!std::isfinite(station.approach_distance) || station.approach_distance < 0.0) {
+        throw std::runtime_error("站点 " + station.name + " 的 approach_distance 需要非负距离");
+      }
+    }
     if (node["face_yaw"]) {
       station.has_face_yaw = true;
       station.face_yaw = node["face_yaw"].as<double>();
@@ -440,6 +447,7 @@ public:
     const std::string prefix = ament_index_cpp::get_package_prefix("nav2_behavior_tree");
     factory_.registerFromPlugin(prefix + "/lib/libnav2_navigate_to_pose_action_bt_node.so");
     factory_.registerFromPlugin(prefix + "/lib/libnav2_spin_action_bt_node.so");
+    factory_.registerFromPlugin(prefix + "/lib/libnav2_drive_on_heading_bt_node.so");
     factory_.registerNodeType<CheckStation>("CheckStation");
     factory_.registerNodeType<WaitUntilStopped>("WaitUntilStopped");
     factory_.registerNodeType<SetArmPoseAction>("SetArmPose");
@@ -567,17 +575,17 @@ public:
       finish_mission();
       return status;
     }
-    if (phase_ == Phase::Align) {
+    if (phase_ == Phase::Align || phase_ == Phase::ApproachAlign) {
       if (status != BT::NodeStatus::SUCCESS) {
         fail_alignment("转向未完成或未确认停稳");
       } else {
-        prepare_align(station_index_);
+        prepare_align(station_index_, phase_ == Phase::ApproachAlign);
       }
       return BT::NodeStatus::RUNNING;
     }
-    if (phase_ == Phase::Nav) {
+    if (phase_ == Phase::Nav || phase_ == Phase::ApproachNav) {
       if (status == BT::NodeStatus::SUCCESS) {
-        prepare_align(station_index_);
+        prepare_align(station_index_, phase_ == Phase::ApproachNav);
         return BT::NodeStatus::RUNNING;
       }
       RCLCPP_WARN(get_logger(), "站点 %s 导航失败", stations_[station_index_].name.c_str());
@@ -605,54 +613,94 @@ private:
 
   void prepare_station(size_t index)
   {
+    prepare_station_nav(index, stations_[index].approach_distance > 0.0);
+  }
+
+  void prepare_station_nav(size_t index, bool approach)
+  {
     const StationConfig & station = stations_[index];
+    const double offset = approach ? station.approach_distance : 0.0;
+    const double x = station.x - offset * std::cos(station.yaw);
+    const double y = station.y - offset * std::sin(station.yaw);
     align_attempts_ = 0;
     auto blackboard = common_blackboard();
     blackboard->set("station", station.name);
-    blackboard->set(
-      "goal", make_pose(station.x, station.y, station.yaw));
+    blackboard->set("goal", make_pose(x, y, station.yaw));
     tree_ = factory_.createTreeFromText(
       station_nav_xml(station, nav_timeout_ms_), blackboard);
-    phase_ = Phase::Nav;
+    phase_ = approach ? Phase::ApproachNav : Phase::Nav;
     tree_ready_ = true;
     RCLCPP_INFO(
-      get_logger(), "站点 %zu/%zu：%s，停车 (%.2f, %.2f, %.2f)，%zu 个视角",
+      get_logger(), "站点 %zu/%zu：%s，%s (%.2f, %.2f, %.2f)，%zu 个视角",
       index + 1, stations_.size(), station.name.c_str(),
-      station.x, station.y, station.yaw, station.views.size());
+      approach ? "预对准点" : "停车", x, y, station.yaw, station.views.size());
   }
 
-  void prepare_align(size_t index)
+  void prepare_straight_approach(double distance)
+  {
+    if (distance <= 0.0) {
+      fail_alignment("预对准点已超出直线进站范围");
+      return;
+    }
+    auto blackboard = common_blackboard();
+    blackboard->set("distance", distance);
+    tree_ = factory_.createTreeFromText(
+      R"(<root main_tree_to_execute="StraightApproach">
+           <BehaviorTree ID="StraightApproach">
+             <Sequence>
+               <Timeout msec="25000">
+                 <DriveOnHeading dist_to_travel="{distance}" speed="0.15" time_allowance="20"
+                                 server_name="drive_on_heading"/>
+               </Timeout>
+               <WaitUntilStopped/>
+             </Sequence>
+           </BehaviorTree>
+         </root>)", blackboard);
+    align_attempts_ = 0;
+    phase_ = Phase::Nav;
+    tree_ready_ = true;
+    RCLCPP_INFO(get_logger(), "直线进站 %.2f m", distance);
+  }
+
+  void prepare_align(size_t index, bool approach)
   {
     const StationConfig & station = stations_[index];
-    if (!station.has_face_yaw) {
+    if (!approach && !station.has_face_yaw) {
       prepare_inspect(index);
       return;
     }
-    const double target = station.face_yaw;
-    const auto base_yaw = current_base_yaw();
-    if (!base_yaw) {
-      fail_alignment("缺少新鲜的停车朝向");
+    const auto base = current_base_pose();
+    if (!base) {
+      fail_alignment("缺少新鲜的停车位姿");
       return;
     }
-    const double delta = heading_error(target, *base_yaw);
-    if (std::abs(delta) <= kHeadingTolerance) {
-      prepare_inspect(index);
+    const double dx = station.x - base->x;
+    const double dy = station.y - base->y;
+    const double target = approach ? std::atan2(dy, dx) : station.face_yaw;
+    const double delta = heading_error(target, base->yaw);
+    const double tolerance = approach ? 0.055 : kHeadingTolerance;
+    if (std::abs(delta) <= tolerance) {
+      if (approach) {
+        prepare_straight_approach(dx * std::cos(base->yaw) + dy * std::sin(base->yaw) - 0.035);
+      } else {
+        prepare_inspect(index);
+      }
       return;
     }
     if (align_attempts_ >= kMaxAlignAttempts) {
       RCLCPP_WARN(get_logger(), "停车朝向 %.2f，目标 %.2f，剩余偏差 %.2f rad",
-        *base_yaw, target, delta);
+        base->yaw, target, delta);
       fail_alignment("停车朝向未达到拍摄容差");
       return;
     }
     ++align_attempts_;
     auto blackboard = common_blackboard();
     tree_ = factory_.createTreeFromText(align_tree_xml(delta), blackboard);
-    phase_ = Phase::Align;
+    phase_ = approach ? Phase::ApproachAlign : Phase::Align;
     tree_ready_ = true;
     RCLCPP_INFO(
       get_logger(), "站点 %s 第 %d 次对准：底盘 yaw %.2f，目标 %.2f，原地转 %.2f rad",
-      station.name.c_str(), align_attempts_, *base_yaw, target, delta);
+      station.name.c_str(), align_attempts_, base->yaw, target, delta);
   }
 
   void prepare_inspect(size_t index)
@@ -698,7 +746,14 @@ private:
     advance_station(false);
   }
 
-  std::optional<double> current_base_yaw()
+  struct PlanarPose
+  {
+    double x;
+    double y;
+    double yaw;
+  };
+
+  std::optional<PlanarPose> current_base_pose()
   {
     try {
       const auto transform = tf_buffer_->lookupTransform(
@@ -706,10 +761,11 @@ private:
       if ((now() - rclcpp::Time(transform.header.stamp)).seconds() > 0.5) {
         return std::nullopt;
       }
+      const auto & p = transform.transform.translation;
       const auto & q = transform.transform.rotation;
-      return std::atan2(
-        2.0 * (q.w * q.z + q.x * q.y),
-        1.0 - 2.0 * (q.y * q.y + q.z * q.z));
+      return PlanarPose{p.x, p.y, std::atan2(
+          2.0 * (q.w * q.z + q.x * q.y),
+          1.0 - 2.0 * (q.y * q.y + q.z * q.z))};
     } catch (const tf2::TransformException & error) {
       RCLCPP_WARN(get_logger(), "读取 map->base_footprint 失败：%s", error.what());
       return std::nullopt;
@@ -913,7 +969,7 @@ private:
   std::chrono::steady_clock::time_point inspect_deadline_;
   int64_t inspect_request_id_ = 0;
   size_t station_index_ = 0;
-  enum class Phase {Idle, InitialStow, Nav, Align, Inspect, Home};
+  enum class Phase {Idle, InitialStow, ApproachNav, ApproachAlign, Nav, Align, Inspect, Home};
   Phase phase_ = Phase::Idle;
   bool run_requested_ = false;
   bool active_ = false;
