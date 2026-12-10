@@ -1,6 +1,6 @@
-# 上下文交接，新窗口用
+# 巡检仿真开发交接
 
-> 本文保留 2026-12-05 的联调记录，最新运行和故障处理方式见 [README](../README.md)，后续安排见 [开发计划](plan.md)
+> 当前启动与故障处理见 [README](../README.md)，当前验证数据见[联调与验证记录](report.md)，后续安排见[开发计划](plan.md)，第 3 节保留 2026-12-05 的历史联调记录
 
 ## 0. 快速恢复
 
@@ -18,6 +18,9 @@ ros2 launch inspection_robot_sim inspection_nav.launch.py use_rviz:=true viewer:
 
 # 仿真 + 导航 + 多站巡检拍照
 ros2 launch inspection_robot_mission inspection_mission.launch.py use_rviz:=true viewer:=true
+
+# 安装过 SerialArm-Core SDK 后，启动带触柱记录的巡检
+ros2 launch inspection_robot_mission inspection_mission.launch.py contact_demo:=true viewer:=true
 
 # 仿真 + 导航 + 全屋覆盖
 ros2 launch inspection_robot_mission coverage.launch.py use_rviz:=true viewer:=true
@@ -46,7 +49,7 @@ ros2 launch inspection_robot_mission replay_poses.launch.py
 - 局部代价地图使用 `VoxelLayer` 订阅 `/points`，把花盆/枝叶作为 3D 障碍，`min_obstacle_height 0.10` 过滤地面
 - TF 链：`map→odom→base_footprint→base_link→chassis_cad_link→lidar_mount_link→lidar_link`，`base_footprint→base_link` z=0.2，雷达安装俯角 13°
 
-## 3. 本会话完成的工作
+## 3. 2026-12-05 联调记录
 
 ### 3.1 多站巡检 + 三视角模块，已稳定
 
@@ -126,16 +129,17 @@ ros2 launch inspection_robot_mission replay_poses.launch.py
 
 ## 4. 关键参数与文件索引
 
-- 世界：`src/inspection_robot_sim/worlds/inspection_room.xml`，8.4 × 6.0 m，柱 `(2.65,0.36)`、`(-1.68,1.68)`，植物 a1..a5 / b1..b4
+- 世界：`src/inspection_robot_sim/worlds/inspection_room.xml`，8.4 × 6.0 m，柱 `(2.12,-1.10)`、`(-1.68,2.62)`，两柱各邻接一组 2×2 花盆
 - 2D 地图：`src/inspection_robot_sim/maps/room.pgm|room.yaml`，0.05 m/px，origin `[-4.2,-3.0,0]`
-- 3D 地图：`src/inspection_robot_sim/maps/room_3d.npz`，38 931 点，0.05 m 体素
+- 3D 地图：`src/inspection_robot_sim/maps/room_3d.npz`，0.05 m 体素，场景移动后重新生成
 - Nav2 参数：`src/inspection_robot_sim/config/nav2_params.yaml`
-- 站点配置：`src/inspection_robot_mission/config/stations.yaml`，group_a/group_b，各三个固定臂姿
+- 站点配置：`src/inspection_robot_mission/config/stations.yaml`，每站三个视角，柔顺模式下 A 区第一视角使用过柱后回正的姿态
 - RViz 配置：`src/inspection_robot_sim/config/inspection.rviz`，已加 `/points`、`/prior_map`、`/coverage_path`
 - 记录目录：`inspection_records/<station>/<sim_time>_<view>.png|yaml`，整轮清单 `inspection_records/manifest_<wall_ms>.yaml`
 - 机器人 footprint：1.023 × 0.778 m，YAML 用 `[[0.512,0.389],[0.512,-0.389],[-0.512,-0.389],[-0.512,0.389]]`，padding 0.02
-- group_a 停车点 `(1.41, -0.90)`，`face_yaw 0.602` 正对右侧雏菊 pot_a2 `(2.19, -0.36)`，距花盆约 0.95 m，Spin 半径不会碰盆，到站后需原地转约 1.3 rad 才能正对
-- group_b 停车点 `(-0.17, 0.76)`，离 pot_b4 约 1.2 m，留出 Spin 转身空间，`face_yaw 2.667`，三视角臂姿 `front [0,2.7,2.8,-0.3,0,0]`、`left/right` 仅 joint1 ±0.3
+- `group_a` 停车目标 `(1.455, -0.84, -0.55)`，`approach_distance: 0.9`，先导航到预对准点，再对准并直线进站
+- `group_b` 停车目标 `(-0.17, 0.76, 1.79)`，`face_yaw: 2.667`，各视角的关节角以站点配置为准
+- 柔顺增益在 `src/inspection_robot_sim/config/dm_arm_impedance.yaml`，运行记录 `arm_contact.csv` 与图片同目录，控制顺序和回放对应关系见[验证记录](report.md#柔顺控制与本轮验证)
 
 ## 5. 已知问题与坑
 
@@ -181,13 +185,12 @@ colcon build --symlink-install
 
 分部分启动的完整命令见 `readme_temp.md` 第 4 节
 
-## 7. 下一步可做
+## 7. 历史待办与当前计划
 
 本轮已完成（2026-12-05）：多站多视角 + 按站归档 + manifest、导航失败收臂/缺失视角、覆盖补试、默认 RViz、噪声轮速里程计，三视角巡检拆成独立 `/inspect/three_views` 服务节点，两站各三视角实测 `6/6`，新增手动三张拍摄流程，MuJoCo Control 滑动条 + C 键拍照 + 自动收臂
 
-剩余可做
+柔顺触柱仿真已完成，当前优先事项见[开发计划](plan.md#下一阶段)，以下保留早期可选方向
 
-- 阶段 4：机械臂力矩/阻抗控制，触柱可退让
 - 在轮速 odom 上继续加 IMU 融合，或把轮速/IMU 协方差发布出来，替换当前固定噪声参数
 - 覆盖路线优化：1.5 m 试跑的 `(1.53, 2.03)` 已能到达，但 U 形掉头仍会掉速，可试更平滑的转弯过渡或降低 `spacing` 的端点密度
 - 性能：桥接每帧点云约 25 ms（5 Hz），Nav2 偶发控制循环掉速，如继续加负载可考虑降点云频率或线数

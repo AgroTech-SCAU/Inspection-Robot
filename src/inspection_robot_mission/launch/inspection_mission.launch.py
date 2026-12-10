@@ -7,6 +7,7 @@ from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, Time
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 from nav2_common.launch import RewrittenYaml
 
@@ -28,6 +29,7 @@ def generate_launch_description():
             "params_file": params,
             "use_rviz": LaunchConfiguration("use_rviz"),
             "viewer": LaunchConfiguration("viewer"),
+            "contact_demo": LaunchConfiguration("contact_demo"),
             "records_dir": LaunchConfiguration("records_dir"),
         }.items())
 
@@ -53,7 +55,10 @@ def generate_launch_description():
         executable="three_view_inspector",
         name="three_view_inspector",
         output="screen",
-        parameters=[{"use_sim_time": True}],
+        parameters=[{
+            "use_sim_time": True,
+            "contact_demo": ParameterValue(LaunchConfiguration("contact_demo"), value_type=bool),
+        }],
     )
 
     return LaunchDescription([
@@ -78,6 +83,8 @@ def generate_launch_description():
             description="一轮任务结束后退出 mission_node（无头测试用）"),
         DeclareLaunchArgument(
             "use_rviz", default_value="false", description="是否打开 RViz"),
+        DeclareLaunchArgument(
+            "contact_demo", default_value="false", description="启用 SerialArm-Core 触柱与实时误差演示"),
         DeclareLaunchArgument(
             "viewer", default_value="false", description="是否打开 MuJoCo 交互窗口"),
         DeclareLaunchArgument(

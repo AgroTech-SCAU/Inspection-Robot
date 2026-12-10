@@ -130,7 +130,11 @@ else
     fi
 
     echo "构建 ROS 2 工作区（${ros_distro}）..."
-    (cd -- "$workspace" && colcon build --symlink-install --base-paths src)
+    build_args=(--symlink-install --base-paths src)
+    if [[ -n "${SERIAL_ARM_CORE_PREFIX:-}" ]]; then
+        build_args+=(--cmake-args "-DSERIAL_ARM_CORE_PREFIX=$SERIAL_ARM_CORE_PREFIX")
+    fi
+    (cd -- "$workspace" && colcon build "${build_args[@]}")
 fi
 
 "$python_bin" "$workspace/src/inspection_robot_sim/scripts/inspection_sim" --steps 1
