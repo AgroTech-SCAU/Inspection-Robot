@@ -6,6 +6,8 @@ stations:
     # 四盆在柱子东侧以 2×2 排列，停车点让腕部连杆从过道一侧接近柱角
     goal: {x: 1.455, y: -0.84, yaw: -0.55}
     approach_distance: 0.9
+    # FW-mini 停车余量按原录像的实测停车位置校准
+    approach_stop_margin: 0.060
     face_yaw: -0.55
     # 触柱演示直接在过柱扫动结束时拍右视角，其余模式采用以下角度
     views:

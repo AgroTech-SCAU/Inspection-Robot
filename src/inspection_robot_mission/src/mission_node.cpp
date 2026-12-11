@@ -122,6 +122,7 @@ struct StationConfig
   double y = 0.0;
   double yaw = 0.0;
   double approach_distance = 0.0;
+  double approach_stop_margin = 0.035;
   bool has_face_yaw = false;
   double face_yaw = 0.0;
   std::vector<ViewConfig> views;
@@ -165,6 +166,12 @@ std::vector<StationConfig> load_stations(const std::string & path)
       station.approach_distance = node["approach_distance"].as<double>();
       if (!std::isfinite(station.approach_distance) || station.approach_distance < 0.0) {
         throw std::runtime_error("站点 " + station.name + " 的 approach_distance 需要非负距离");
+      }
+    }
+    if (node["approach_stop_margin"]) {
+      station.approach_stop_margin = node["approach_stop_margin"].as<double>();
+      if (!std::isfinite(station.approach_stop_margin) || station.approach_stop_margin < 0.0) {
+        throw std::runtime_error("站点 " + station.name + " 的 approach_stop_margin 需要非负距离");
       }
     }
     if (node["face_yaw"]) {
@@ -681,7 +688,8 @@ private:
     const double tolerance = approach ? 0.055 : kHeadingTolerance;
     if (std::abs(delta) <= tolerance) {
       if (approach) {
-        prepare_straight_approach(dx * std::cos(base->yaw) + dy * std::sin(base->yaw) - 0.035);
+        const double along_track = dx * std::cos(base->yaw) + dy * std::sin(base->yaw);
+        prepare_straight_approach(along_track - station.approach_stop_margin);
       } else {
         prepare_inspect(index);
       }

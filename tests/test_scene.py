@@ -16,9 +16,9 @@ from scene_loader import scene_xml  # noqa: E402
 class SceneTest(unittest.TestCase):
     def test_scene_loads_with_sensors_and_cameras(self):
         model = mujoco.MjModel.from_xml_string(scene_xml())
-        self.assertEqual(model.nu, 8)
+        self.assertEqual(model.nu, 14)
         self.assertEqual(model.ncam, 2)
-        self.assertGreaterEqual(model.nsensor, 8)
+        self.assertEqual(model.nsensor, 6)
 
     def test_scene_steps_forward(self):
         model = mujoco.MjModel.from_xml_string(scene_xml())

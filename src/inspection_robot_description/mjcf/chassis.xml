@@ -1,85 +1,121 @@
 <mujocoinclude>
   <asset>
-    <mesh name="chassis_shell_mesh" file="../meshes/chassis/chassis.stl"/>
-    <mesh name="chassis_tracks_mesh" file="../meshes/chassis/tracks.stl"/>
     <mesh name="mid360_mesh" file="../meshes/chassis/mid360.stl"/>
-    <material name="chassis_shell" rgba="0.44 0.49 0.51 1" specular="0.32" shininess="0.26"/>
-    <material name="chassis_tracks" rgba="0.13 0.15 0.16 1" specular="0.15"/>
+    <material name="chassis_shell" rgba="0.27 0.31 0.34 1" specular="0.30" shininess="0.30"/>
+    <material name="chassis_cover" rgba="0.65 0.69 0.72 1" specular="0.30" shininess="0.26"/>
+    <material name="tire" rgba="0.075 0.081 0.087 1" specular="0.14"/>
     <material name="mid360_housing" rgba="0.17 0.21 0.23 1" specular="0.40"/>
   </asset>
 
   <default>
     <default class="chassis_visual">
-      <geom type="mesh" group="2" contype="0" conaffinity="0" mass="0"/>
+      <geom group="2" contype="0" conaffinity="0" mass="0"/>
     </default>
     <default class="chassis_proxy">
       <geom group="3" rgba="0 0 0 0" mass="0"/>
     </default>
     <default class="equipment_frame">
-      <geom type="box" size="0.014 0.014 0.184" group="2" mass="0"
-            rgba="0.26 0.30 0.31 1"/>
+      <geom group="2" contype="0" conaffinity="0" mass="0" material="chassis_shell"/>
+    </default>
+    <default class="steer_wheel">
+      <joint type="hinge" axis="0 0 1" range="-1.5707963268 1.5707963268"
+             damping="0.17" armature="0.008"/>
+      <position kp="36" kv="1.2" ctrlrange="-1.5707963268 1.5707963268" forcerange="-6 6"/>
     </default>
     <default class="drive_wheel">
-      <joint type="hinge" axis="0 1 0" damping="0.08" armature="0.05"/>
-      <geom type="cylinder" quat="0.70710678 0.70710678 0 0" size="0.11 0.052"
-            mass="1.8" group="3" rgba="0 0 0 0" friction="1.2 0.005 0.0005"/>
-    </default>
-    <default class="rolling_support">
-      <geom type="sphere" size="0.043" group="3" rgba="0 0 0 0"
-            mass="0" priority="1" friction="0.015 0.0001 0.0001"/>
+      <joint type="hinge" axis="0 1 0" damping="0.04" armature="0.012"/>
+      <geom type="cylinder" quat="0.70710678 0.70710678 0 0" size="0.07 0.024"
+            mass="0.9" material="tire" friction="1.2 0.005 0.0005"/>
+      <velocity kv="3" ctrlrange="-14.285714 14.285714" forcerange="-4 4"/>
     </default>
   </default>
 
   <worldbody>
     <body name="base_link" pos="0 0 0.2">
       <freejoint name="base_free_joint"/>
-      <inertial pos="0 0 0.06" mass="80" diaginertia="6 8 10"/>
+      <inertial pos="0 0 -0.024" mass="28" diaginertia="0.43 0.68 0.86"/>
 
-      <!-- CAD frame preserved from the SolidWorks export. Z=0.2 is the nominal base height -->
-      <body name="chassis_cad_link" pos="0.247951164 0 0.623785841">
-        <geom name="chassis_shell_visual" class="chassis_visual" mesh="chassis_shell_mesh" material="chassis_shell"/>
-        <geom name="chassis_tracks_visual" class="chassis_visual" mesh="chassis_tracks_mesh" material="chassis_tracks"/>
-        <body name="lidar_mount_link" pos="0.158123576 0 0.103682277" quat="0.99357186 0 0.11320321 0">
-          <geom name="lidar_housing_visual" class="chassis_visual" mesh="mid360_mesh" material="mid360_housing"/>
-          <geom name="lidar_collision" class="chassis_proxy" type="cylinder" size="0.036 0.032" pos="-0.005 0 -0.010"/>
-          <site name="lidar_link" size="0.012" group="3"/>
-          <site name="imu_link" size="0.006" group="3"/>
-        </body>
+      <!-- FW-mini envelope: 495 x 360 x 320 mm and open space for the four steering wheels -->
+      <geom name="chassis_lower_shell" type="box" size="0.2475 0.048 0.0725"
+            pos="0 0 -0.0475" material="chassis_shell" mass="0"/>
+      <geom name="chassis_top_cover" type="box" size="0.2475 0.180 0.0475"
+            pos="0 0 0.0725" material="chassis_cover" mass="0"/>
+
+      <geom name="lidar_base_plate" class="equipment_frame" type="box"
+            pos="0.198 0 0.121" size="0.044 0.038 0.006"/>
+      <body name="lidar_mount_link" pos="0.215 0 0.170" quat="0.99357186 0 0.11320321 0">
+        <geom name="lidar_housing_visual" class="chassis_visual" type="mesh"
+              mesh="mid360_mesh" material="mid360_housing"/>
+        <geom name="lidar_collision" class="chassis_proxy" type="cylinder" size="0.036 0.032" pos="-0.005 0 -0.010"/>
+        <site name="lidar_link" size="0.012" group="3"/>
+        <site name="imu_link" size="0.006" group="3"/>
       </body>
 
-      <!-- The source CAD carries the equipment plate and lidar bracket as separate parts.
-           Simple frame members connect them to the vehicle in this simulation -->
-      <geom name="deck_rear_left_post" class="equipment_frame" pos="0.08 0.17 0.4395"/>
-      <geom name="deck_rear_right_post" class="equipment_frame" pos="0.08 -0.17 0.4395"/>
-      <geom name="deck_front_left_post" class="equipment_frame" pos="0.38 0.17 0.4395"/>
-      <geom name="deck_front_right_post" class="equipment_frame" pos="0.38 -0.17 0.4395"/>
-      <geom name="lidar_support_rail" class="equipment_frame" size="0.018 0.112 0.005" pos="0.399 0 0.618"/>
-      <geom name="lidar_support_post" class="equipment_frame" size="0.012 0.020 0.033" pos="0.399 0 0.653"/>
-
-      <!-- The raised proxies clear the floor; the rollers below carry the load -->
-      <geom name="chassis_collision" class="chassis_proxy" type="box" size="0.512 0.389 0.154" pos="0 0 0.052"/>
-      <geom name="lidar_deck_collision" class="chassis_proxy" type="box" size="0.216 0.22 0.005" pos="0.245 0 0.619"/>
-
-      <!-- Two powered rollers approximate tracked differential travel on flat tiles -->
-      <body name="left_roller" pos="0 0.32 -0.09" childclass="drive_wheel">
-        <joint name="left_wheel_joint"/>
-        <geom name="left_wheel_collision"/>
-      </body>
-      <body name="right_roller" pos="0 -0.32 -0.09" childclass="drive_wheel">
-        <joint name="right_wheel_joint"/>
-        <geom name="right_wheel_collision"/>
-      </body>
-      <geom name="front_support" class="rolling_support" pos="0.36 0 -0.157"/>
-      <geom name="rear_support" class="rolling_support" pos="-0.36 0 -0.157"/>
-
+      <!-- A braced frame supports the original arm mounting plane -->
+      <geom name="arm_frame_left_foot" class="equipment_frame" type="box"
+            pos="-0.011 0.119 0.126" size="0.148 0.024 0.010"/>
+      <geom name="arm_frame_right_foot" class="equipment_frame" type="box"
+            pos="-0.011 -0.119 0.126" size="0.148 0.024 0.010"/>
+      <geom name="arm_frame_left_upright" class="equipment_frame" type="capsule"
+            fromto="-0.132 0.119 0.136 0.142 0.079 0.606" size="0.018"/>
+      <geom name="arm_frame_right_upright" class="equipment_frame" type="capsule"
+            fromto="-0.132 -0.119 0.136 0.142 -0.079 0.606" size="0.018"/>
+      <geom name="arm_frame_left_brace" class="equipment_frame" type="capsule"
+            fromto="0.112 0.119 0.136 0.052 0.092 0.452" size="0.012"/>
+      <geom name="arm_frame_right_brace" class="equipment_frame" type="capsule"
+            fromto="0.112 -0.119 0.136 0.052 -0.092 0.452" size="0.012"/>
+      <geom name="arm_frame_crossbar" class="equipment_frame" type="capsule"
+            fromto="0.068 -0.092 0.479 0.068 0.092 0.479" size="0.012"/>
+      <geom name="arm_frame_plate" class="equipment_frame" type="box"
+            pos="0.136 0 0.613" size="0.077 0.105 0.011"/>
       <body name="arm_mount" pos="0.16 0 0.624">
         <include file="arm.xml"/>
+      </body>
+
+      <!-- Kingpins sit on the 350 mm wheelbase and 250 mm track -->
+      <body name="front_left_steer" pos="0.175 0.125 -0.13">
+        <joint name="front_left_steer_joint" class="steer_wheel"/>
+        <inertial pos="0 0 0" mass="0.10" diaginertia="0.00005 0.00005 0.00005"/>
+        <body name="front_left_wheel" childclass="drive_wheel">
+          <joint name="front_left_wheel_joint"/>
+          <geom name="front_left_tire"/>
+        </body>
+      </body>
+      <body name="front_right_steer" pos="0.175 -0.125 -0.13">
+        <joint name="front_right_steer_joint" class="steer_wheel"/>
+        <inertial pos="0 0 0" mass="0.10" diaginertia="0.00005 0.00005 0.00005"/>
+        <body name="front_right_wheel" childclass="drive_wheel">
+          <joint name="front_right_wheel_joint"/>
+          <geom name="front_right_tire"/>
+        </body>
+      </body>
+      <body name="rear_left_steer" pos="-0.175 0.125 -0.13">
+        <joint name="rear_left_steer_joint" class="steer_wheel"/>
+        <inertial pos="0 0 0" mass="0.10" diaginertia="0.00005 0.00005 0.00005"/>
+        <body name="rear_left_wheel" childclass="drive_wheel">
+          <joint name="rear_left_wheel_joint"/>
+          <geom name="rear_left_tire"/>
+        </body>
+      </body>
+      <body name="rear_right_steer" pos="-0.175 -0.125 -0.13">
+        <joint name="rear_right_steer_joint" class="steer_wheel"/>
+        <inertial pos="0 0 0" mass="0.10" diaginertia="0.00005 0.00005 0.00005"/>
+        <body name="rear_right_wheel" childclass="drive_wheel">
+          <joint name="rear_right_wheel_joint"/>
+          <geom name="rear_right_tire"/>
+        </body>
       </body>
     </body>
   </worldbody>
 
   <actuator>
-    <velocity name="left_drive" joint="left_wheel_joint" kv="20" ctrlrange="-8 8" forcerange="-24 24"/>
-    <velocity name="right_drive" joint="right_wheel_joint" kv="20" ctrlrange="-8 8" forcerange="-24 24"/>
+    <position name="front_left_steering" joint="front_left_steer_joint" class="steer_wheel"/>
+    <position name="front_right_steering" joint="front_right_steer_joint" class="steer_wheel"/>
+    <position name="rear_left_steering" joint="rear_left_steer_joint" class="steer_wheel"/>
+    <position name="rear_right_steering" joint="rear_right_steer_joint" class="steer_wheel"/>
+    <velocity name="front_left_drive" joint="front_left_wheel_joint" class="drive_wheel"/>
+    <velocity name="front_right_drive" joint="front_right_wheel_joint" class="drive_wheel"/>
+    <velocity name="rear_left_drive" joint="rear_left_wheel_joint" class="drive_wheel"/>
+    <velocity name="rear_right_drive" joint="rear_right_wheel_joint" class="drive_wheel"/>
   </actuator>
 </mujocoinclude>

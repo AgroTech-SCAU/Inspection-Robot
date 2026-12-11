@@ -2,6 +2,26 @@
 set -euo pipefail
 
 workspace="$(cd -- "$(dirname -- "$0")" && pwd)"
+with_serial_arm=0
+case "${1:-}" in
+    "") ;;
+    --with-serial-arm) with_serial_arm=1 ;;
+    -h|--help)
+        printf '用法：./install.sh [--with-serial-arm]\n'
+        printf '  --with-serial-arm  构建仓库内的 SerialArm-Core SDK，供柔顺触柱演示使用\n'
+        printf '  SERIAL_ARM_CORE_PREFIX  使用指定的现成 SDK，优先于子模块构建\n'
+        exit 0
+        ;;
+    *)
+        printf '未知参数：%s\n' "$1" >&2
+        exit 2
+        ;;
+esac
+if (( $# > 1 )); then
+    printf '用法：./install.sh [--with-serial-arm]\n' >&2
+    exit 2
+fi
+
 venv="$workspace/.venv"
 python_bin="$venv/bin/python"
 bootstrap_python="${PYTHON:-python3}"
@@ -93,6 +113,10 @@ if [[ -z "$ros_setup" ]]; then
 fi
 
 if [[ -z "$ros_setup" ]]; then
+    if (( with_serial_arm )); then
+        echo "柔顺触柱演示需要 ROS 2 Humble，请安装后重新运行本脚本" >&2
+        exit 1
+    fi
     echo "未找到 ROS 2 环境，跳过工作区构建；仅 MuJoCo 仿真可正常使用" >&2
     echo "需要导航/巡检时，请先安装 ROS 2 Humble 再重新运行本脚本" >&2
 else
@@ -131,8 +155,25 @@ else
 
     echo "构建 ROS 2 工作区（${ros_distro}）..."
     build_args=(--symlink-install --base-paths src)
-    if [[ -n "${SERIAL_ARM_CORE_PREFIX:-}" ]]; then
-        build_args+=(--cmake-args "-DSERIAL_ARM_CORE_PREFIX=$SERIAL_ARM_CORE_PREFIX")
+    core_prefix="${SERIAL_ARM_CORE_PREFIX:-}"
+    if (( with_serial_arm )) && [[ -z "$core_prefix" ]]; then
+        core_submodule=third_party/SerialArm-Core
+        core_bootstrap="$workspace/$core_submodule/tools/bootstrap_standalone.sh"
+        if [[ ! -x "$core_bootstrap" ]]; then
+            git -C "$workspace" submodule update --init -- "$core_submodule"
+        fi
+        core_build="$workspace/build/serial-arm-core-sdk"
+        core_prefix="$core_build/install"
+        echo "构建仓库内的 SerialArm-Core SDK..."
+        BOOTSTRAP_BUILD_ROOT="$core_build" \
+            CORE_BUILD_DIR="$core_build/core" \
+            CONAN_DIR="$core_build/conan" \
+            INSTALL_PREFIX="$core_prefix" \
+            JOBS="${SERIAL_ARM_CORE_JOBS:-2}" \
+            "$core_bootstrap" --without-terminal
+    fi
+    if [[ -n "$core_prefix" ]]; then
+        build_args+=(--cmake-args "-DSERIAL_ARM_CORE_PREFIX=$core_prefix")
     fi
     (cd -- "$workspace" && colcon build "${build_args[@]}")
 fi
