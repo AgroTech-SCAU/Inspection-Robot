@@ -33,29 +33,14 @@ from arm_contact_demo import (
 )
 from scene_loader import scene_xml
 
-WHEEL_RADIUS = 0.11
-WHEEL_TRACK = 0.64
-MAX_WHEEL_SPEED = 8.0
 CMD_TIMEOUT = 0.5
-BASE_HEIGHT = 0.2
 LIDAR_SITE = "lidar_link"
 
-# TF contract from the tracked-chassis calibration: fixed transforms below base_footprint.
-# map -> odom is owned by the navigation stack, so the bridge never publishes it
-STATIC_TRANSFORMS = (
-    ("base_footprint", "base_link", (0.0, 0.0, BASE_HEIGHT), (0.0, 0.0, 0.0)),
-    ("base_link", "chassis_cad_link",
-     (0.247951164, 0.0, 0.623785841), (0.0, 0.0, 0.0)),
-    ("chassis_cad_link", "lidar_mount_link",
-     (0.158123575840648, 0.0, 0.103682276997015), (0.0, 0.226892802759063, 0.0)),
-    ("lidar_mount_link", "lidar_link", (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
-    ("lidar_link", "livox_frame", (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
-    ("lidar_link", "imu_link", (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
-)
-
-JOINT_NAMES = ("joint1", "joint2", "joint3", "joint4", "joint5", "joint6",
-               "left_wheel_joint", "right_wheel_joint")
-ARM_JOINTS = JOINT_NAMES[:6]
+WHEELS = ("front_left", "front_right", "rear_left", "rear_right")
+STEER_JOINTS = tuple(f"{wheel}_steer_joint" for wheel in WHEELS)
+WHEEL_JOINTS = tuple(f"{wheel}_wheel_joint" for wheel in WHEELS)
+ARM_JOINTS = ("joint1", "joint2", "joint3", "joint4", "joint5", "joint6")
+JOINT_NAMES = ARM_JOINTS + STEER_JOINTS + WHEEL_JOINTS
 ARM_ACTUATORS = tuple(f"arm_{name}" for name in ARM_JOINTS)
 WRIST_CAMERA = "wrist_rgb"
 SIM_WORLD_FRAME = "sim_world"
@@ -75,15 +60,6 @@ DEBUG_DRAW_FLAGS = [int(getattr(mujoco.mjtVisFlag, "mjVIS_" + name)) for name in
     "ACTUATOR", "ACTIVATION", "JOINT", "CONVEXHULL", "INERTIA", "SCLINERTIA",
     "BODYBVH", "MESHBVH", "ISLAND", "CONTACTFORCE", "CONTACTPOINT", "TRANSPARENT",
 )]
-
-
-def rpy_to_quat(roll, pitch, yaw):
-    cr, cp, cy = math.cos(roll / 2), math.cos(pitch / 2), math.cos(yaw / 2)
-    sr, sp, sy = math.sin(roll / 2), math.sin(pitch / 2), math.sin(yaw / 2)
-    return (cr * cp * cy + sr * sp * sy,
-            sr * cp * cy - cr * sp * sy,
-            cr * sp * cy + sr * cp * sy,
-            cr * cp * sy - sr * sp * cy)
 
 
 def quat_to_yaw(w, x, y, z):
@@ -201,17 +177,17 @@ class InspectionBridge(Node):
         self.data = data
         self.robot_bodies = robot_body_ids(model)
         self.lidar_site = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, LIDAR_SITE)
-        self.left_actuator = mujoco.mj_name2id(
-            model, mujoco.mjtObj.mjOBJ_ACTUATOR, "left_drive")
-        self.right_actuator = mujoco.mj_name2id(
-            model, mujoco.mjtObj.mjOBJ_ACTUATOR, "right_drive")
-        self.imu_mount = rpy_to_quat(0.0, 0.226892802759063, 0.0)
-        self.joints = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
-                       for name in JOINT_NAMES]
-        self.left_wheel_dof = model.jnt_dofadr[mujoco.mj_name2id(
-            model, mujoco.mjtObj.mjOBJ_JOINT, "left_wheel_joint")]
-        self.right_wheel_dof = model.jnt_dofadr[mujoco.mj_name2id(
-            model, mujoco.mjtObj.mjOBJ_JOINT, "right_wheel_joint")]
+        self.drive_actuators = [model.actuator(f"{wheel}_drive").id for wheel in WHEELS]
+        self.steer_actuators = [model.actuator(f"{wheel}_steering").id for wheel in WHEELS]
+        self.wheel_radius = np.array([model.geom(f"{wheel}_tire").size[0] for wheel in WHEELS])
+        self.wheel_x, self.wheel_y = np.array(
+            [model.body(f"{wheel}_steer").pos[:2] for wheel in WHEELS]).T
+        self.wheel_speed_limits = model.actuator_ctrlrange[self.drive_actuators, 1]
+        self.steer_qpos = [model.jnt_qposadr[model.joint(name).id] for name in STEER_JOINTS]
+        self.wheel_dofs = [model.jnt_dofadr[model.joint(name).id] for name in WHEEL_JOINTS]
+        lidar_mount = model.body("lidar_mount_link")
+        self.imu_mount = tuple(lidar_mount.quat)
+        self.joints = [model.joint(name).id for name in JOINT_NAMES]
         self.arm_actuators = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_ACTUATOR, name)
                               for name in ARM_ACTUATORS]
         self.arm_joints = self.joints[:6]
@@ -300,9 +276,13 @@ class InspectionBridge(Node):
 
         self.tf_broadcaster = TransformBroadcaster(self)
         self.static_broadcaster = StaticTransformBroadcaster(self)
-        self.static_broadcaster.sendTransform(
-            [static_transform(parent, child, xyz, rpy)
-             for parent, child, xyz, rpy in STATIC_TRANSFORMS])
+        self.static_broadcaster.sendTransform([
+            static_transform("base_footprint", "base_link", model.body("base_link").pos),
+            static_transform("base_link", "lidar_mount_link", lidar_mount.pos, lidar_mount.quat),
+            static_transform("lidar_mount_link", LIDAR_SITE),
+            static_transform(LIDAR_SITE, "livox_frame"),
+            static_transform(LIDAR_SITE, "imu_link"),
+        ])
 
     def attach_viewer(self, viewer):
         self.viewer = viewer
@@ -360,9 +340,13 @@ class InspectionBridge(Node):
         self.tick += 1
 
     def on_cmd(self, message):
-        self.cmd = (message.linear.x, message.angular.z)
+        linear, angular = message.linear.x, message.angular.z
+        if not (math.isfinite(linear) and math.isfinite(angular)):
+            self.cmd = (0.0, 0.0)
+            return
+        self.cmd = (linear, angular)
         self.cmd_time = time.monotonic()
-        if abs(message.linear.x) + abs(message.angular.z) > .01:
+        if abs(linear) + abs(angular) > .01:
             self.arm_phase = "Base navigating"
 
     def request_capture_key(self):
@@ -386,12 +370,23 @@ class InspectionBridge(Node):
 
     def drive(self):
         linear, angular = self.cmd
-        if time.monotonic() - self.cmd_time > CMD_TIMEOUT:
-            linear, angular = 0.0, 0.0
-        left = (linear - angular * WHEEL_TRACK / 2) / WHEEL_RADIUS
-        right = (linear + angular * WHEEL_TRACK / 2) / WHEEL_RADIUS
-        self.data.ctrl[self.left_actuator] = np.clip(left, -MAX_WHEEL_SPEED, MAX_WHEEL_SPEED)
-        self.data.ctrl[self.right_actuator] = np.clip(right, -MAX_WHEEL_SPEED, MAX_WHEEL_SPEED)
+        if time.monotonic() - self.cmd_time > CMD_TIMEOUT or (not linear and not angular):
+            self.data.ctrl[self.drive_actuators] = 0.0
+            return
+
+        # Nav2 sends longitudinal velocity and yaw rate in SI units. Aim each
+        # driven wheel along the translational velocity at its kingpin.
+        along = linear - angular * self.wheel_y
+        across = angular * self.wheel_x
+        reverse = along < 0.0
+        direction = np.where(reverse, -1.0, 1.0)
+        steer = np.arctan2(direction * across, direction * along)
+        speed = direction * np.hypot(along, across) / self.wheel_radius
+        saturation = max(1.0, float(np.max(np.abs(speed) / self.wheel_speed_limits)))
+        # Slow all wheels together until they face their commanded directions.
+        aligned = max(0.0, float(np.min(np.cos(steer - self.data.qpos[self.steer_qpos]))))
+        self.data.ctrl[self.steer_actuators] = steer
+        self.data.ctrl[self.drive_actuators] = speed * (aligned / saturation)
 
     def arm_positions(self):
         return np.array([self.data.qpos[self.model.jnt_qposadr[joint]]
@@ -644,8 +639,7 @@ class InspectionBridge(Node):
 
         self.cmd = (0.0, 0.0)
         self.cmd_time = time.monotonic()
-        self.data.ctrl[self.left_actuator] = 0.0
-        self.data.ctrl[self.right_actuator] = 0.0
+        self.data.ctrl[self.drive_actuators] = 0.0
         if request.probe_pillar:
             return self.probe_pillar(response)
 
@@ -732,31 +726,32 @@ class InspectionBridge(Node):
             self.odom_y = float(truth[1])
             self.odom_yaw = float(truth_yaw)
             self.last_odom_time = self.data.time
-            return self.odom_x, self.odom_y, self.odom_yaw, 0.0, 0.0
+            return self.odom_x, self.odom_y, self.odom_yaw, 0.0, 0.0, 0.0
 
         dt = min(max(self.data.time - self.last_odom_time, 0.0), 0.1)
         self.last_odom_time = self.data.time
-        left = float(self.data.qvel[self.left_wheel_dof])
-        right = float(self.data.qvel[self.right_wheel_dof])
-        left = left * (1.0 + self.wheel_slip) + self.odom_rng.normal(
-            0.0, self.wheel_noise_std)
-        right = right * (1.0 + self.wheel_slip) + self.odom_rng.normal(
-            0.0, self.wheel_noise_std)
-        linear = 0.5 * WHEEL_RADIUS * (left + right)
-        angular = WHEEL_RADIUS * (right - left) / WHEEL_TRACK
+        speed = self.data.qvel[self.wheel_dofs] * (1.0 + self.wheel_slip)
+        speed += self.odom_rng.normal(0.0, self.wheel_noise_std, len(WHEELS))
+        steer = self.data.qpos[self.steer_qpos]
+        vx = self.wheel_radius * speed * np.cos(steer)
+        vy = self.wheel_radius * speed * np.sin(steer)
+        linear_x = float(np.mean(vx))
+        linear_y = float(np.mean(vy))
+        # The symmetric wheel positions make the translation and yaw terms independent.
+        angular = float((self.wheel_x @ vy - self.wheel_y @ vx) /
+                        (self.wheel_x @ self.wheel_x + self.wheel_y @ self.wheel_y))
         heading = self.odom_yaw + 0.5 * angular * dt
-        self.odom_x += linear * math.cos(heading) * dt
-        self.odom_y += linear * math.sin(heading) * dt
+        self.odom_x += (linear_x * math.cos(heading) - linear_y * math.sin(heading)) * dt
+        self.odom_y += (linear_x * math.sin(heading) + linear_y * math.cos(heading)) * dt
         self.odom_yaw = math.atan2(
             math.sin(self.odom_yaw + angular * dt),
             math.cos(self.odom_yaw + angular * dt))
-        return self.odom_x, self.odom_y, self.odom_yaw, linear, angular
+        return self.odom_x, self.odom_y, self.odom_yaw, linear_x, linear_y, angular
 
     def publish(self, stamp, with_scan, with_cloud=False):
         orientation = sensor(self.model, self.data, "base_link_orientation")
         if self.odom_source == "wheel":
-            pose_x, pose_y, yaw, body_vx, omega = self.wheel_odometry()
-            body_vy = 0.0
+            pose_x, pose_y, yaw, body_vx, body_vy, omega = self.wheel_odometry()
         else:
             position = sensor(self.model, self.data, "base_link_position")
             linear_velocity = sensor(self.model, self.data, "base_link_linear_velocity")
@@ -848,14 +843,15 @@ class InspectionBridge(Node):
         self.publish_wrist(stamp)
 
 
-def static_transform(parent, child, xyz, rpy):
+def static_transform(parent, child, xyz=(0.0, 0.0, 0.0), quat=(1.0, 0.0, 0.0, 0.0)):
     transform = TransformStamped()
     transform.header.frame_id = parent
     transform.child_frame_id = child
-    transform.transform.translation.x = xyz[0]
-    transform.transform.translation.y = xyz[1]
-    transform.transform.translation.z = xyz[2]
-    w, x, y, z = rpy_to_quat(*rpy)
+    tx, ty, tz = map(float, xyz)
+    transform.transform.translation.x = tx
+    transform.transform.translation.y = ty
+    transform.transform.translation.z = tz
+    w, x, y, z = map(float, quat)
     transform.transform.rotation.x = x
     transform.transform.rotation.y = y
     transform.transform.rotation.z = z

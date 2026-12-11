@@ -37,7 +37,7 @@ ros2 launch inspection_robot_mission replay_poses.launch.py
 - 花草巡检机器人仿真：MuJoCo 物理世界 + ROS 2 Humble 导航/任务
 - 环境：Ubuntu 22.04、ROS 2 Humble、MuJoCo 3.17.0、项目 venv Python 3.10，`.venv`
 - 包
-  - `inspection_robot_description`：整车 MJCF，履带底盘、六轴臂、腕部相机
+  - `inspection_robot_description`：整车 MJCF，FW-mini 规格的简化四轮转向底盘、六轴臂、腕部相机
   - `inspection_robot_sim`：世界、桥接、2D/3D 地图、ICP 定位、Nav2 参数与 launch
   - `inspection_interfaces`：`SetArmPose` / `CaptureWrist` / `InspectThreeViews` 服务
   - `inspection_robot_mission`：C++ 行为树任务 `mission_node`、Python 三视角服务节点 `three_view_inspector`、Python 覆盖驱动 `coverage_driver`、launch、行为树 XML
@@ -47,7 +47,7 @@ ros2 launch inspection_robot_mission replay_poses.launch.py
 - 导航仍是 **2D Nav2**：SmacPlanner2D + RPP，全局代价地图用静态地图 + `/scan`
 - 定位改为 **3D 点云 ICP**：`/points` + `/odom` 预测 → 对齐先验点云 `room_3d.npz` → 发布 `map→odom`，**AMCL 已停用**，参数和 launch 都移除
 - 局部代价地图使用 `VoxelLayer` 订阅 `/points`，把花盆/枝叶作为 3D 障碍，`min_obstacle_height 0.10` 过滤地面
-- TF 链：`map→odom→base_footprint→base_link→chassis_cad_link→lidar_mount_link→lidar_link`，`base_footprint→base_link` z=0.2，雷达安装俯角 13°
+- TF 链：`map→odom→base_footprint→base_link→lidar_mount_link→lidar_link`，雷达位于车头，安装位置和 13° 俯角从 MJCF 读取
 
 ## 3. 2026-12-05 联调记录
 
@@ -70,7 +70,7 @@ ros2 launch inspection_robot_mission replay_poses.launch.py
 | --- | --- |
 | `src/inspection_robot_sim/scripts/lidar3d.py` | `mj_multiRay` 批量投射，16 线 × 240 方位、垂直视场 30°（中心 +13° 抵消安装俯角）、最远 8 m，命中车体的射线越过表面重投，返回传感器坐标系点 |
 | `src/inspection_robot_sim/scripts/inspection_bridge` | 新增 `/points`（`PointCloud2`，frame `lidar_link`，5 Hz），`/scan` 10 Hz，`cloud_*` 参数可调 |
-| `src/inspection_robot_sim/scripts/generate_pointcloud_map.py` | 从二维地图自由区按 0.4 m 间距、0.62 m 净空采样位姿，用同一套射线生成先验点云，z 过滤 0.08~2.6 m、0.05 m 体素，输出 38 931 点的 `maps/room_3d.npz` |
+| `src/inspection_robot_sim/scripts/generate_pointcloud_map.py` | 从二维地图自由区按 0.4 m 间距、0.62 m 净空采样位姿，用同一套射线生成先验点云，z 过滤 0.08~2.6 m、0.05 m 体素，输出 `maps/room_3d.npz` |
 | `src/inspection_robot_sim/scripts/pointcloud_localizer` | SE(2) 点对点 ICP（scipy `cKDTree`），20 Hz 发布 `map→odom`，另有 `/localization/fitness`、`/prior_map`，fitness > 0.12、内点 < 100 或单帧修正 > 0.5 m / 0.5 rad 时拒绝该帧 |
 | `src/inspection_robot_sim/launch/inspection_nav.launch.py` | `map_server` + `lifecycle_manager_localization`（只管理 map_server）+ `pointcloud_localizer` + Nav2 `navigation_launch.py` + 桥接 |
 
@@ -80,7 +80,7 @@ ros2 launch inspection_robot_mission replay_poses.launch.py
 - VoxelLayer：`z_resolution 0.15`、`z_voxels 16`（Nav2 上限 16 层，覆盖 2.4 m）、`origin_z 0`、`min_obstacle_height 0.10`
 - 终点容差：`xy_goal_tolerance 0.08`、`yaw_goal_tolerance 0.1570796`，9°，原来 5° 会因停车点太贴花盆而反复磨蹭十几秒
 - ICP 依赖：`scipy` 已装入 `.venv` 并写入 `requirements.txt`，系统 Python 也有 scipy 1.8
-- `/odom` 已从 MuJoCo 真值改为轮速航迹推算：集成左右轮 `qvel`，默认轮速噪声 0.05 rad/s、滑移 2%，首帧用真值对齐 odom 与 map，`odom_source:=truth` 可切回真值，带噪声后 ICP 稳态 fitness 仍约 0.005 m，`max_correction_xy/yaw` 0.5 未改动
+- `/odom` 用四轮的实测轮速与转向角积分，默认轮速噪声 0.05 rad/s、滑移 2%，首帧用真值对齐 odom 与 map，`odom_source:=truth` 可切回真值
 
 验证数据
 
@@ -131,13 +131,13 @@ ros2 launch inspection_robot_mission replay_poses.launch.py
 
 - 世界：`src/inspection_robot_sim/worlds/inspection_room.xml`，8.4 × 6.0 m，柱 `(2.12,-1.10)`、`(-1.68,2.62)`，两柱各邻接一组 2×2 花盆
 - 2D 地图：`src/inspection_robot_sim/maps/room.pgm|room.yaml`，0.05 m/px，origin `[-4.2,-3.0,0]`
-- 3D 地图：`src/inspection_robot_sim/maps/room_3d.npz`，0.05 m 体素，场景移动后重新生成
+- 3D 地图：`src/inspection_robot_sim/maps/room_3d.npz`，0.05 m 体素，按车头雷达位姿重新生成
 - Nav2 参数：`src/inspection_robot_sim/config/nav2_params.yaml`
 - 站点配置：`src/inspection_robot_mission/config/stations.yaml`，每站三个视角，柔顺模式下 A 区第一视角使用过柱后回正的姿态
 - RViz 配置：`src/inspection_robot_sim/config/inspection.rviz`，已加 `/points`、`/prior_map`、`/coverage_path`
 - 记录目录：`inspection_records/<station>/<sim_time>_<view>.png|yaml`，整轮清单 `inspection_records/manifest_<wall_ms>.yaml`
-- 机器人 footprint：1.023 × 0.778 m，YAML 用 `[[0.512,0.389],[0.512,-0.389],[-0.512,-0.389],[-0.512,0.389]]`，padding 0.02
-- `group_a` 停车目标 `(1.455, -0.84, -0.55)`，`approach_distance: 0.9`，先导航到预对准点，再对准并直线进站
+- 导航沿用原版保守 footprint，前后各 0.512 m、左右各 0.389 m，padding 为 0.02 m
+- `group_a` 沿用停车目标 `(1.455, -0.84, -0.55)` 和 0.9 m 预对准偏距，FW-mini 直线进站的 `approach_stop_margin` 校准为 0.060 m，使实测停车位置接近旧底盘录像
 - `group_b` 停车目标 `(-0.17, 0.76, 1.79)`，`face_yaw: 2.667`，各视角的关节角以站点配置为准
 - 柔顺增益在 `src/inspection_robot_sim/config/dm_arm_impedance.yaml`，运行记录 `arm_contact.csv` 与图片同目录，控制顺序和回放对应关系见[验证记录](report.md#柔顺控制与本轮验证)
 

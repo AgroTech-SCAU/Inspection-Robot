@@ -1,6 +1,6 @@
 # Inspection-Robot · 花草巡检机器人
 
-AgroTech 协会的移动巡检仿真项目，在地砖房间内驾驶履带底盘，调整六轴机械臂，通过腕部相机观察柱旁的花盆群
+AgroTech 协会的移动巡检仿真项目，在地砖房间内驾驶 FW-mini 规格的简化四轮转向底盘，调整六轴机械臂，通过腕部相机观察柱旁的花盆群
 
 **当前状态**　已跑通两站三视角巡检、收臂返航、柔顺触柱、全屋覆盖和示教回放
 
@@ -44,7 +44,9 @@ MUJOCO_PYTHON=/path/to/venv/bin/python ./launch.sh
 
 ## 操作与配置
 
-在窗口右侧展开 **Control**，将 `left_drive` 和 `right_drive` 都设为 `2` rad/s 可低速前进，分别设为 `-2`、`2` 可原地左转，两侧归零停车，`arm_joint1` 至 `arm_joint6` 控制六轴目标角度，单位为 rad
+在纯 MuJoCo 窗口右侧展开 **Control**，将四个 `*_steering` 滑块置零，再将四个 `*_drive` 设为 `2` rad/s 可低速前进，驱动目标归零停车
+
+腕部由 `arm_joint1` 至 `arm_joint6` 控制，六轴目标角度单位为 rad
 
 ```bash
 ./launch.sh --steps 1000
@@ -58,9 +60,33 @@ MUJOCO_PYTHON=/path/to/venv/bin/python ./launch.sh
 | --- | --- |
 | `PYTHON` | 首次运行 `install.sh` 时指定用于创建工作区虚拟环境的 Python，默认 `python3` |
 | `MUJOCO_PYTHON` | 启动时直接指定已安装 MuJoCo 的 Python |
-| [底盘装配](src/inspection_robot_description/mjcf/chassis.xml) | 修改 `arm_mount` 调整机械臂安装位置，履带外形来自 CAD，平地运动由差速滚轮近似 |
+| [底盘装配](src/inspection_robot_description/mjcf/chassis.xml) | FW-mini 四轮仿真模型，轴距 350 mm、轮距 250 mm、轮胎直径 140 mm，机械臂安装位置由 `arm_mount` 定义 |
 | [场景布局](src/inspection_robot_sim/worlds/inspection_room.xml) | 调整承重柱、花盆位置和全景相机，柱与盆体参加物理碰撞 |
 | [机械臂执行器](src/inspection_robot_description/mjcf/arm_actuators.xml) | 普通仿真用 MuJoCo 位置伺服，触柱演示使用 SerialArm-Core 的 MIT 关节阻抗 |
+
+MID-360 安装在车头甲板，机械臂用双侧三角支架托住原安装面，底座坐标与原巡检路径一致
+
+### 导入 FW-mini 厂商外观
+
+在仓库根目录用煜禾森的 `Fw-mini导航中间件.zip` 导入模型
+
+```bash
+python3 scripts/import_fw_mini.py /path/to/Fw-mini导航中间件.zip
+```
+
+压缩包的 `02_ros仿真文件/FW-mini-description-ros2` 中含原始 `urdf/FW-mini.urdf` 和 `meshes/FW-mini.STL`，URDF 只定义底盘外观
+
+导入脚本保留原件，并从同一个 STL 拆出车身和四个车轮，MuJoCo 用这些网格显示外观，四轮转向、驱动和碰撞由本仓库的 MJCF 定义
+
+导入后启动会自动加载厂商外观，未导入时使用简化外观，厂商文件保存在本地导入目录，使用 ROS 复制安装时请先导入再运行 `./install.sh`
+
+### 底盘控制接口
+
+ROS 2 仿真订阅 `/cmd_vel`（`geometry_msgs/msg/Twist`），使用 `linear.x`（m/s）和 `angular.z`（rad/s），发布 `/odom`（`nav_msgs/msg/Odometry`）和 `odom → base_footprint`，四轮转向与驱动由桥接层换算，Nav2 的任务、话题和坐标系沿用原配置
+
+仿真支持平面前进、倒车与转向
+
+随附中间件的控制消息使用 `ctrl_cmd_x_linear`（m/s）和 `ctrl_cmd_z_angular`（°/s），实机接入时按所用驱动版本核对字段与档位
 
 ## 启动全自主巡检
 
@@ -86,12 +112,14 @@ ros2 launch inspection_robot_mission inspection_mission.launch.py \
 
 ### 自主巡检与柔顺触柱演示
 
-先在独立的 SerialArm-Core 仓库运行 `./install.sh --preset standalone --robot dm_arm --yes`，安装带 DM-Arm 支持的 SDK，[SerialArm-Core](https://github.com/Kaede-Rei/SerialArm-Core)
+SerialArm-Core 以固定提交放在 `third_party/SerialArm-Core` 子模块，下面的安装入口会初始化子模块并构建柔顺演示所需的 SDK
 
-找到包含 `include/serial_arm` 和 `lib/libserial_arm_core.so` 的安装前缀，再回到巡检仓库根目录执行
+仿真通过 SDK 的关节控制器直接加载[巡检项目的刚柔增益](src/inspection_robot_sim/config/dm_arm_impedance.yaml)，目前没有注册独立的 Inspection-Robot Robot Profile，子模块中的 DM-Arm Profile 可在 `src/robot_supports/profiles/config/robot_profiles.yaml` 查阅
+
+已有 SDK 时，可用 `SERIAL_ARM_CORE_PREFIX=/path/to/serial-arm-core-install ./install.sh` 指定包含头文件和动态库的安装前缀
 
 ```bash
-SERIAL_ARM_CORE_PREFIX=/path/to/serial-arm-core-install ./install.sh
+./install.sh --with-serial-arm
 source /opt/ros/humble/setup.bash
 source install/setup.bash
 source .venv/bin/activate
@@ -143,19 +171,20 @@ Inspection-Robot/
 │   ├── inspection_robot_sim/          # 场景、仿真桥接、地图与导航
 │   ├── inspection_interfaces/        # 巡检、摆臂与拍照服务
 │   └── inspection_robot_mission/      # 多站巡检、覆盖与示教
+├── third_party/SerialArm-Core/    # 固定版本的 SerialArm-Core 源代码
 ├── docs/                          # 开发计划、验证记录与开发交接
 ├── .github/                       # 协作指南、Issue、PR 与 main 保护规则模板
 ├── .githooks/                     # 本地 Git 提醒
 └── setup-scripts/                 # 可选 Git 设置
 ```
 
-`build/`、`install/`、`log/` 为 colcon 生成目录，`outputs/` 保存预览，本项目的底盘与 DM-Arm 资产均保留上游来源和建模说明，[底盘资产](src/inspection_robot_description/meshes/chassis/README.md) · [机械臂资产及许可证](src/inspection_robot_description/meshes/arm/README.md)
+`build/`、`install/`、`log/` 为 colcon 生成目录，`outputs/` 保存预览，旧底盘资产与 DM-Arm 资产保留来源和建模说明，[底盘资产](src/inspection_robot_description/meshes/chassis/README.md) · [机械臂资产及许可证](src/inspection_robot_description/meshes/arm/README.md)
 
 ## 常见问题
 
 **新克隆的仓库提示找不到运行环境**　先运行根目录的 `./install.sh`，已有可用环境时，也可设置 `MUJOCO_PYTHON` 后直接启动
 
-**触柱演示提示需要 SerialArm-Core**　检查 SDK 前缀下的头文件和动态库，再用 `SERIAL_ARM_CORE_PREFIX` 重新运行 `./install.sh`，执行启动前重新加载工作区环境
+**触柱演示提示需要 SerialArm-Core**　运行 `./install.sh --with-serial-arm`，或检查自选 SDK 前缀下的头文件和动态库后重新构建，启动前重新加载工作区环境
 
 **远程终端无法打开图形窗口**　使用 `./launch.sh --steps 1000` 检查模型与动力学，需要图像时使用 `--snapshot` 并确保系统提供 EGL，在使用 Mesa 的 Ubuntu 机器上，相关运行库为 `libgl1`、`libegl1`、`libgl1-mesa-dri`
 

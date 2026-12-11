@@ -7,7 +7,5 @@
     <framequat name="base_link_orientation" objtype="body" objname="base_link"/>
     <framelinvel name="base_link_linear_velocity" objtype="body" objname="base_link"/>
     <frameangvel name="base_link_angular_velocity" objtype="body" objname="base_link"/>
-    <jointvel name="left_wheel_velocity" joint="left_wheel_joint"/>
-    <jointvel name="right_wheel_velocity" joint="right_wheel_joint"/>
   </sensor>
 </mujocoinclude>

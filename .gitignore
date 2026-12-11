@@ -27,3 +27,6 @@ MUJOCO_LOG.TXT
 # 崩溃转储
 core
 core.*
+
+# 从随附 FW-mini 导航中间件导入的厂商模型
+/src/inspection_robot_description/meshes/chassis/fw_mini_vendor/
