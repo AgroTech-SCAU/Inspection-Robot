@@ -3,6 +3,8 @@ string station
 string view
 # Optional subfolder under records_dir/<station>, e.g. one session per round
 string folder
+# Optional run directory for an externally scheduled inspection
+string run_id
 ---
 bool success
 string message

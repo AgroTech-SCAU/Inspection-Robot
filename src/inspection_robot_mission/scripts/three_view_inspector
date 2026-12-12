@@ -20,6 +20,7 @@ from nav_msgs.msg import Odometry
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
+from std_msgs.msg import String
 
 VIEW_COUNT = 3
 
@@ -56,9 +57,15 @@ class ThreeViewInspector(Node):
             InspectThreeViews, "/inspect/three_views", self.on_inspect,
             callback_group=group)
 
+        self.busy = threading.Lock()
+        self.cancelled_run = ""
+        self.create_subscription(
+            String, "/inspection/cancel_views", self.on_cancel, 10, callback_group=group)
+
         self.linear = 0.0
         self.angular = 0.0
         self.last_odom_time = None
+        self.odom_stamp = 0.0
 
         self.get_logger().info(
             "三视角巡检服务就绪：/inspect/three_views "
@@ -66,18 +73,24 @@ class ThreeViewInspector(Node):
             f"capture {self.capture_timeout}s)")
 
     # ------------------------------------------------------------------ helpers
+    def on_cancel(self, message):
+        self.cancelled_run = message.data
+
     def on_odom(self, message):
         self.linear = math.hypot(
             message.twist.twist.linear.x, message.twist.twist.linear.y)
         self.angular = abs(message.twist.twist.angular.z)
         self.last_odom_time = time.monotonic()
+        self.odom_stamp = message.header.stamp.sec + message.header.stamp.nanosec / 1e9
 
     def wait_until_stopped(self):
         deadline = time.monotonic() + self.settle_timeout
         stable_since = None
         while time.monotonic() < deadline:
             now = time.monotonic()
-            fresh = self.last_odom_time is not None and now - self.last_odom_time < 1.0
+            age = self.get_clock().now().nanoseconds / 1e9 - self.odom_stamp
+            fresh = (self.last_odom_time is not None and now - self.last_odom_time < 0.25
+                     and self.odom_stamp > 0 and -0.05 <= age <= 0.25)
             if fresh and self.linear <= self.max_linear and self.angular <= self.max_angular:
                 if stable_since is None:
                     stable_since = now
@@ -108,7 +121,7 @@ class ThreeViewInspector(Node):
         request.timeout = self.arm_timeout
         response = self.call_service(self.arm_client, request, self.arm_timeout + 3.0)
         if response is None:
-            return False, "伸臂服务超时"
+            raise TimeoutError("机械臂响应超时，未确认执行结果")
         if not response.success:
             return False, response.message
         return True, ""
@@ -121,10 +134,11 @@ class ThreeViewInspector(Node):
             return False, False, "触柱演示服务超时"
         return result.success, result.pillar_clear, result.message
 
-    def capture(self, station, view):
+    def capture(self, station, view, run_id):
         request = CaptureWrist.Request()
         request.station = station
         request.view = view
+        request.run_id = run_id
         response = self.call_service(self.capture_client, request, self.capture_timeout)
         if response is None:
             return False, "拍照服务超时", None
@@ -134,6 +148,24 @@ class ThreeViewInspector(Node):
 
     # ----------------------------------------------------------------- callback
     def on_inspect(self, request, response):
+        if not self.busy.acquire(blocking=False):
+            response.message = "机械臂正在执行另一轮巡检"
+            return response
+        try:
+            return self.inspect(request, response)
+        except TimeoutError as error:
+            # A lost service response may leave an in-flight movement
+            response.success = False
+            response.arm_stowed = False
+            response.message = str(error)
+            return response
+        finally:
+            self.busy.release()
+
+    def inspect(self, request, response):
+        def cancelled():
+            return bool(request.run_id) and self.cancelled_run == request.run_id
+
         view_names = list(request.view_names)
         poses = [float(value) for value in request.arm_poses]
         stow_pose = list(request.stow_pose) or self.home_pose
@@ -161,6 +193,8 @@ class ThreeViewInspector(Node):
 
         try:
             for index, view in enumerate(view_names):
+                if cancelled():
+                    break
                 pose = poses[index * 6:(index + 1) * 6]
                 if self.contact_demo and request.station == "group_a" and view == "right":
                     moved, can_stow, message = self.probe_pillar()
@@ -171,18 +205,24 @@ class ThreeViewInspector(Node):
                         return response
                 else:
                     for attempt in range(2):
+                        if cancelled():
+                            break
                         moved, error = self.move_arm(pose)
                         if moved:
                             break
                         self.get_logger().warn(
                             f"{request.station}/{view} 第 {attempt + 1} 次伸臂失败：{error}")
+                if cancelled():
+                    break
                 if not moved:
                     errors.append(f"{view}: 伸臂失败")
                     continue
                 captured = False
                 result = None
                 for attempt in range(2):
-                    captured, error, result = self.capture(request.station, view)
+                    if cancelled():
+                        break
+                    captured, error, result = self.capture(request.station, view, request.run_id)
                     if captured:
                         break
                     self.get_logger().warn(
@@ -196,6 +236,9 @@ class ThreeViewInspector(Node):
                 response.camera_poses[index] = result.camera_pose
                 self.get_logger().info(
                     f"{request.station}/{view} → {result.image_path}")
+        except TimeoutError:
+            can_stow = False
+            raise
         finally:
             # A failed move can still have left the arm away from home
             if self.post_retract and can_stow:
@@ -203,7 +246,9 @@ class ThreeViewInspector(Node):
                 if not response.arm_stowed:
                     errors.append(f"收臂失败: {error}")
 
-        response.success = all(response.captured) and (
+        if cancelled():
+            errors.append("已取消后续取景")
+        response.success = not cancelled() and all(response.captured) and (
             response.arm_stowed or not self.post_retract)
         response.message = f"{sum(response.captured)}/{VIEW_COUNT} 视角完成"
         if errors:
@@ -225,7 +270,8 @@ def main():
     finally:
         executor.shutdown()
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 
 if __name__ == "__main__":

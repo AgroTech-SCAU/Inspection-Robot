@@ -6,6 +6,8 @@ string[] view_names
 float64[] arm_poses
 # Optional six-joint stow target, otherwise the inspector uses its home_pose
 float64[] stow_pose
+# Optional run directory for an externally scheduled inspection
+string run_id
 ---
 bool success
 bool arm_stowed

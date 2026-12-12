@@ -665,7 +665,14 @@ class InspectionBridge(Node):
             pixels = self.render_wrist()
             stamp = sim_stamp(self.data.time)
             self.arm_phase = f"Capture {safe_name(request.station)}/{safe_name(request.view)}"
-            station_dir = self.records_dir / safe_name(request.station)
+            root = self.records_dir
+            if request.run_id:
+                if safe_name(request.run_id) != request.run_id:
+                    raise ValueError("巡检轮次标识无效")
+                root = root / request.run_id
+                if not root.is_dir() or root.is_symlink():
+                    raise ValueError("未找到当前轮次的记录目录")
+            station_dir = root / safe_name(request.station)
             if request.folder:
                 station_dir = station_dir / safe_name(request.folder)
             name = (f"{int(self.data.time * 1e9):012d}_"
@@ -689,7 +696,8 @@ class InspectionBridge(Node):
             pose.pose.orientation.w = float(w)
 
             path.with_suffix(".yaml").write_text(
-                f"station: {request.station}\n"
+                (f'run_id: "{request.run_id}"\n' if request.run_id else "")
+                + f"station: {request.station}\n"
                 f"view: {request.view}\n"
                 f"sim_time: {self.data.time:.3f}\n"
                 f"image: {path.name}\n"
