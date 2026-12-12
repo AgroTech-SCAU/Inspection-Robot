@@ -88,6 +88,12 @@ ROS 2 仿真订阅 `/cmd_vel`（`geometry_msgs/msg/Twist`），使用 `linear.x`
 
 随附中间件的控制消息使用 `ctrl_cmd_x_linear`（m/s）和 `ctrl_cmd_z_angular`（°/s），实机接入时按所用驱动版本核对字段与档位
 
+## 在 AT-System-Integration 中编排巡检
+
+[打开工作台案例](integration/at/README.md)，从 A 站三视角开始，在同一工程切换到 A、B 双站巡检，查看停稳、收臂、返航和每张照片的位姿
+
+工作台会启动仿真并按步骤调度，以下原生自主入口可单独用作对照，同一 ROS 域只运行一个巡检入口
+
 ## 启动全自主巡检
 
 在装有 ROS 2 Humble 的机器上首次运行或更新后执行 `./install.sh`，脚本会安装依赖并构建仓库里的四个 ROS 包，随后在仓库根目录加载环境，启动一轮巡检
@@ -102,7 +108,7 @@ ros2 launch inspection_robot_mission inspection_mission.launch.py \
   records_dir:="$PWD/inspection_records/$(date +%Y%m%d_%H%M%S)"
 ```
 
-任务节点约 35 秒后启动，依次访问 A 区和 B 区，A 区先到预对准点，再直线进站，[站点配置](src/inspection_robot_mission/config/stations.yaml)
+定位与底盘停稳后激活导航，任务节点确认就绪后依次访问 A 区和 B 区，A 区先到预对准点，再直线进站，[站点配置](src/inspection_robot_mission/config/stations.yaml)
 
 每站停稳并确认朝向后拍摄三个腕部视角，收臂确认后才转场，最后返回起点
 
