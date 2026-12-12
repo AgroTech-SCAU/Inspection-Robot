@@ -1,0 +1,1377 @@
+{
+  "format": "atil.robot-profile",
+  "robot_id": "robot_inspection_mujoco",
+  "documents": {
+    "robot_system": [
+      {
+        "id": "robot_inspection_mujoco",
+        "revision": 1,
+        "configured": false,
+        "name": "巡检机器人 · MuJoCo",
+        "content": {
+          "system_id": "robot_inspection_mujoco",
+          "roles": {},
+          "required_roles": [],
+          "packages": [],
+          "backends": []
+        }
+      }
+    ],
+    "ros_connection": [
+      {
+        "id": "robot_inspection_mujoco",
+        "namespace": "/",
+        "domain_id": 93,
+        "use_sim_time": true
+      }
+    ],
+    "interface_workspace": [
+      {
+        "id": "workspace_inspection_sim",
+        "project_id": "robot_inspection_mujoco",
+        "name": "巡检仿真",
+        "mode": "source",
+        "path": "profile-path:../../../src",
+        "definitions": {
+          "inspection_interfaces/action/RunStep": "# prepare, dock, inspect, home or finish\nstring step\n# Required for dock and inspect only\nstring station\n# Ordered, non-empty plan for prepare only\nstring[] stations\n# Empty for prepare, otherwise the run_id returned by prepare\nstring run_id\n---\n# The step finished and it is safe to continue, even if some views are missing\nbool success\n# No pending motion and fresh feedback confirms standstill\nbool stopped\n# Arm position and speed checked against the stow target\nbool arm_stowed\n# All planned views have verifiable evidence\nbool complete\n# Total verified views in this run\nint32 captured_count\nstring message\n# Absolute path to the final or aborted manifest\nstring manifest\nstring run_id\n---\nstring phase\nstring station\n"
+        },
+        "diagnostics": [],
+        "icon": "navigation"
+      }
+    ],
+    "ros_schema": [
+      {
+        "id": "schema_15aa915a9597c91b013fd85e251a544bcddbeea6948deeb21463b67fbd54fd88",
+        "project_id": "robot_inspection_mujoco",
+        "ros_type": "inspection_interfaces/action/RunStep",
+        "schema": {
+          "fields": {
+            "step": "",
+            "station": "",
+            "stations": [],
+            "run_id": ""
+          },
+          "field_types": {
+            "step": "string",
+            "station": "string",
+            "stations": "string[]",
+            "run_id": "string"
+          },
+          "field_schemas": {
+            "step": {
+              "type": "string",
+              "default": "",
+              "kind": "string",
+              "description": "prepare, dock, inspect, home or finish",
+              "explicit_default": false
+            },
+            "station": {
+              "type": "string",
+              "default": "",
+              "kind": "string",
+              "description": "Required for dock and inspect only",
+              "explicit_default": false
+            },
+            "stations": {
+              "type": "string[]",
+              "default": [],
+              "kind": "array",
+              "item": {
+                "type": "string",
+                "default": "",
+                "kind": "string"
+              },
+              "description": "Ordered, non-empty plan for prepare only",
+              "explicit_default": false
+            },
+            "run_id": {
+              "type": "string",
+              "default": "",
+              "kind": "string",
+              "description": "Empty for prepare, otherwise the run_id returned by prepare",
+              "explicit_default": false
+            }
+          },
+          "output_fields": {
+            "success": false,
+            "stopped": false,
+            "arm_stowed": false,
+            "complete": false,
+            "captured_count": 0,
+            "message": "",
+            "manifest": "",
+            "run_id": ""
+          },
+          "output_field_types": {
+            "success": "bool",
+            "stopped": "bool",
+            "arm_stowed": "bool",
+            "complete": "bool",
+            "captured_count": "int32",
+            "message": "string",
+            "manifest": "string",
+            "run_id": "string"
+          },
+          "output_field_schemas": {
+            "success": {
+              "type": "bool",
+              "default": false,
+              "kind": "boolean",
+              "description": "",
+              "explicit_default": false
+            },
+            "stopped": {
+              "type": "bool",
+              "default": false,
+              "kind": "boolean",
+              "description": "No pending motion and fresh feedback confirms standstill",
+              "explicit_default": false
+            },
+            "arm_stowed": {
+              "type": "bool",
+              "default": false,
+              "kind": "boolean",
+              "description": "Arm position and speed checked against the stow target",
+              "explicit_default": false
+            },
+            "complete": {
+              "type": "bool",
+              "default": false,
+              "kind": "boolean",
+              "description": "All planned views have verifiable evidence",
+              "explicit_default": false
+            },
+            "captured_count": {
+              "type": "int32",
+              "default": 0,
+              "kind": "integer",
+              "min": -2147483648,
+              "max": 2147483647,
+              "description": "Total verified views in this run",
+              "explicit_default": false
+            },
+            "message": {
+              "type": "string",
+              "default": "",
+              "kind": "string",
+              "description": "",
+              "explicit_default": false
+            },
+            "manifest": {
+              "type": "string",
+              "default": "",
+              "kind": "string",
+              "description": "Absolute path to the final or aborted manifest",
+              "explicit_default": false
+            },
+            "run_id": {
+              "type": "string",
+              "default": "",
+              "kind": "string",
+              "description": "",
+              "explicit_default": false
+            }
+          },
+          "constants": [],
+          "feedback_fields": {
+            "phase": "",
+            "station": ""
+          },
+          "feedback_field_types": {
+            "phase": "string",
+            "station": "string"
+          },
+          "feedback_field_schemas": {
+            "phase": {
+              "type": "string",
+              "default": "",
+              "kind": "string",
+              "description": "",
+              "explicit_default": false
+            },
+            "station": {
+              "type": "string",
+              "default": "",
+              "kind": "string",
+              "description": "",
+              "explicit_default": false
+            }
+          }
+        },
+        "definition": "# prepare, dock, inspect, home or finish\nstring step\n# Required for dock and inspect only\nstring station\n# Ordered, non-empty plan for prepare only\nstring[] stations\n# Empty for prepare, otherwise the run_id returned by prepare\nstring run_id\n---\n# The step finished and it is safe to continue, even if some views are missing\nbool success\n# No pending motion and fresh feedback confirms standstill\nbool stopped\n# Arm position and speed checked against the stow target\nbool arm_stowed\n# All planned views have verifiable evidence\nbool complete\n# Total verified views in this run\nint32 captured_count\nstring message\n# Absolute path to the final or aborted manifest\nstring manifest\nstring run_id\n---\nstring phase\nstring station\n",
+        "definitions": {
+          "inspection_interfaces/action/RunStep": "# prepare, dock, inspect, home or finish\nstring step\n# Required for dock and inspect only\nstring station\n# Ordered, non-empty plan for prepare only\nstring[] stations\n# Empty for prepare, otherwise the run_id returned by prepare\nstring run_id\n---\n# The step finished and it is safe to continue, even if some views are missing\nbool success\n# No pending motion and fresh feedback confirms standstill\nbool stopped\n# Arm position and speed checked against the stow target\nbool arm_stowed\n# All planned views have verifiable evidence\nbool complete\n# Total verified views in this run\nint32 captured_count\nstring message\n# Absolute path to the final or aborted manifest\nstring manifest\nstring run_id\n---\nstring phase\nstring station\n"
+        },
+        "workspace_ids": [
+          "workspace_inspection_sim"
+        ],
+        "source": "workspace"
+      }
+    ],
+    "ros_resource": [
+      {
+        "id": "inspection_platform",
+        "name": "inspection_platform",
+        "label": "巡检整机",
+        "robot_system_id": "robot_inspection_mujoco"
+      }
+    ],
+    "execution_environment": [
+      {
+        "id": "workspace_inspection_sim",
+        "workspace_id": "workspace_inspection_sim",
+        "robot_system_id": "robot_inspection_mujoco",
+        "name": "巡检仿真",
+        "setup": "profile-path:assets/setup.bash",
+        "python": "/usr/bin/python3",
+        "signature": ""
+      }
+    ],
+    "subsystem_module": [
+      {
+        "id": "module_inspection_sim",
+        "workspace_id": "workspace_inspection_sim",
+        "robot_system_id": "robot_inspection_mujoco",
+        "name": "巡检仿真与分步控制",
+        "kind": "launch",
+        "package": "inspection_robot_mission",
+        "executable": "inspection_at.launch.py",
+        "dependencies": [],
+        "provides": [
+          {
+            "kind": "action",
+            "name": "/inspection/run_step",
+            "type": "inspection_interfaces/action/RunStep"
+          },
+          {
+            "kind": "service",
+            "name": "/inspection/confirm_stopped",
+            "type": "std_srvs/srv/Trigger"
+          }
+        ],
+        "health_checks": [
+          {
+            "kind": "topic",
+            "name": "/clock",
+            "type": "rosgraph_msgs/msg/Clock",
+            "max_age_s": 2
+          },
+          {
+            "kind": "topic",
+            "name": "/odom",
+            "type": "nav_msgs/msg/Odometry",
+            "max_age_s": 2
+          },
+          {
+            "kind": "topic",
+            "name": "/joint_states",
+            "type": "sensor_msgs/msg/JointState",
+            "max_age_s": 2
+          }
+        ],
+        "startup_timeout_s": 90,
+        "stop_timeout_s": 25,
+        "launch_arguments": {
+          "records_dir": "profile-path:records",
+          "viewer": "false",
+          "use_rviz": "false",
+          "contact_demo": "false"
+        },
+        "path_fields": [
+          "launch_arguments.records_dir"
+        ]
+      }
+    ],
+    "package": [],
+    "ros_task": [
+      {
+        "id": "ros_inspect_prepare",
+        "robot_system_id": "robot_inspection_mujoco",
+        "revision": 1,
+        "name": "准备巡检",
+        "icon": "operations",
+        "kind": "action",
+        "workspace_ids": [
+          "workspace_inspection_sim"
+        ],
+        "execution_workspace_id": "workspace_inspection_sim",
+        "module_ids": [
+          "module_inspection_sim"
+        ],
+        "startup_policy": "managed",
+        "ros_type": "inspection_interfaces/action/RunStep",
+        "schema_id": "schema_15aa915a9597c91b013fd85e251a544bcddbeea6948deeb21463b67fbd54fd88",
+        "payload": {
+          "step": "prepare",
+          "station": "",
+          "stations": [],
+          "run_id": ""
+        },
+        "inputs": {
+          "stations": {
+            "type": "json"
+          }
+        },
+        "outputs": {
+          "message": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "string"
+          }
+        },
+        "input_bindings": {
+          "stations": "stations"
+        },
+        "output_bindings": {
+          "message": "message",
+          "run_id": "run_id"
+        },
+        "success_condition": {
+          "field": "success",
+          "operator": "equals",
+          "value": true
+        },
+        "stop_confirmation_field": "stopped",
+        "stop_recovery_service": "/inspection/confirm_stopped",
+        "error_message_field": "message",
+        "resources": [
+          {
+            "name": "inspection_platform",
+            "access": "exclusive"
+          }
+        ],
+        "execution_policy": {
+          "cancelable": true,
+          "repeatable": false,
+          "readonly": false,
+          "concurrent": false
+        },
+        "timeout_s": 70
+      },
+      {
+        "id": "ros_inspect_dock",
+        "robot_system_id": "robot_inspection_mujoco",
+        "revision": 1,
+        "name": "导航与精准停靠",
+        "icon": "navigation",
+        "kind": "action",
+        "workspace_ids": [
+          "workspace_inspection_sim"
+        ],
+        "execution_workspace_id": "workspace_inspection_sim",
+        "module_ids": [
+          "module_inspection_sim"
+        ],
+        "startup_policy": "managed",
+        "ros_type": "inspection_interfaces/action/RunStep",
+        "schema_id": "schema_15aa915a9597c91b013fd85e251a544bcddbeea6948deeb21463b67fbd54fd88",
+        "payload": {
+          "step": "dock",
+          "station": "",
+          "stations": [],
+          "run_id": ""
+        },
+        "inputs": {
+          "run_id": {
+            "type": "string"
+          },
+          "station": {
+            "type": "string"
+          }
+        },
+        "outputs": {
+          "message": {
+            "type": "string"
+          }
+        },
+        "input_bindings": {
+          "run_id": "run_id",
+          "station": "station"
+        },
+        "output_bindings": {
+          "message": "message"
+        },
+        "success_condition": {
+          "field": "success",
+          "operator": "equals",
+          "value": true
+        },
+        "stop_confirmation_field": "stopped",
+        "stop_recovery_service": "/inspection/confirm_stopped",
+        "error_message_field": "message",
+        "resources": [
+          {
+            "name": "inspection_platform",
+            "access": "exclusive"
+          }
+        ],
+        "execution_policy": {
+          "cancelable": true,
+          "repeatable": false,
+          "readonly": false,
+          "concurrent": false
+        },
+        "timeout_s": 250
+      },
+      {
+        "id": "ros_inspect_inspect",
+        "robot_system_id": "robot_inspection_mujoco",
+        "revision": 1,
+        "name": "三视角拍摄并收臂",
+        "icon": "vision",
+        "kind": "action",
+        "workspace_ids": [
+          "workspace_inspection_sim"
+        ],
+        "execution_workspace_id": "workspace_inspection_sim",
+        "module_ids": [
+          "module_inspection_sim"
+        ],
+        "startup_policy": "managed",
+        "ros_type": "inspection_interfaces/action/RunStep",
+        "schema_id": "schema_15aa915a9597c91b013fd85e251a544bcddbeea6948deeb21463b67fbd54fd88",
+        "payload": {
+          "step": "inspect",
+          "station": "",
+          "stations": [],
+          "run_id": ""
+        },
+        "inputs": {
+          "run_id": {
+            "type": "string"
+          },
+          "station": {
+            "type": "string"
+          }
+        },
+        "outputs": {
+          "message": {
+            "type": "string"
+          },
+          "arm_stowed": {
+            "type": "boolean"
+          },
+          "captured_count": {
+            "type": "integer",
+            "unit": "1"
+          }
+        },
+        "input_bindings": {
+          "run_id": "run_id",
+          "station": "station"
+        },
+        "output_bindings": {
+          "message": "message",
+          "arm_stowed": "arm_stowed",
+          "captured_count": "captured_count"
+        },
+        "success_condition": {
+          "field": "success",
+          "operator": "equals",
+          "value": true
+        },
+        "stop_confirmation_field": "stopped",
+        "stop_recovery_service": "/inspection/confirm_stopped",
+        "error_message_field": "message",
+        "resources": [
+          {
+            "name": "inspection_platform",
+            "access": "exclusive"
+          }
+        ],
+        "execution_policy": {
+          "cancelable": true,
+          "repeatable": false,
+          "readonly": false,
+          "concurrent": false
+        },
+        "timeout_s": 130
+      },
+      {
+        "id": "ros_inspect_home",
+        "robot_system_id": "robot_inspection_mujoco",
+        "revision": 1,
+        "name": "返回起点",
+        "icon": "navigation",
+        "kind": "action",
+        "workspace_ids": [
+          "workspace_inspection_sim"
+        ],
+        "execution_workspace_id": "workspace_inspection_sim",
+        "module_ids": [
+          "module_inspection_sim"
+        ],
+        "startup_policy": "managed",
+        "ros_type": "inspection_interfaces/action/RunStep",
+        "schema_id": "schema_15aa915a9597c91b013fd85e251a544bcddbeea6948deeb21463b67fbd54fd88",
+        "payload": {
+          "step": "home",
+          "station": "",
+          "stations": [],
+          "run_id": ""
+        },
+        "inputs": {
+          "run_id": {
+            "type": "string"
+          }
+        },
+        "outputs": {
+          "message": {
+            "type": "string"
+          }
+        },
+        "input_bindings": {
+          "run_id": "run_id"
+        },
+        "output_bindings": {
+          "message": "message"
+        },
+        "success_condition": {
+          "field": "success",
+          "operator": "equals",
+          "value": true
+        },
+        "stop_confirmation_field": "stopped",
+        "stop_recovery_service": "/inspection/confirm_stopped",
+        "error_message_field": "message",
+        "resources": [
+          {
+            "name": "inspection_platform",
+            "access": "exclusive"
+          }
+        ],
+        "execution_policy": {
+          "cancelable": true,
+          "repeatable": false,
+          "readonly": false,
+          "concurrent": false
+        },
+        "timeout_s": 150
+      },
+      {
+        "id": "ros_inspect_finish",
+        "robot_system_id": "robot_inspection_mujoco",
+        "revision": 1,
+        "name": "核对照片与归档",
+        "icon": "operations",
+        "kind": "action",
+        "workspace_ids": [
+          "workspace_inspection_sim"
+        ],
+        "execution_workspace_id": "workspace_inspection_sim",
+        "module_ids": [
+          "module_inspection_sim"
+        ],
+        "startup_policy": "managed",
+        "ros_type": "inspection_interfaces/action/RunStep",
+        "schema_id": "schema_15aa915a9597c91b013fd85e251a544bcddbeea6948deeb21463b67fbd54fd88",
+        "payload": {
+          "step": "finish",
+          "station": "",
+          "stations": [],
+          "run_id": ""
+        },
+        "inputs": {
+          "run_id": {
+            "type": "string"
+          }
+        },
+        "outputs": {
+          "message": {
+            "type": "string"
+          },
+          "arm_stowed": {
+            "type": "boolean"
+          },
+          "captured_count": {
+            "type": "integer",
+            "unit": "1"
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "manifest": {
+            "type": "string"
+          }
+        },
+        "input_bindings": {
+          "run_id": "run_id"
+        },
+        "output_bindings": {
+          "message": "message",
+          "arm_stowed": "arm_stowed",
+          "captured_count": "captured_count",
+          "complete": "complete",
+          "manifest": "manifest"
+        },
+        "success_condition": {
+          "field": "success",
+          "operator": "equals",
+          "value": true
+        },
+        "stop_confirmation_field": "stopped",
+        "stop_recovery_service": "/inspection/confirm_stopped",
+        "error_message_field": "message",
+        "resources": [
+          {
+            "name": "inspection_platform",
+            "access": "exclusive"
+          }
+        ],
+        "execution_policy": {
+          "cancelable": true,
+          "repeatable": false,
+          "readonly": false,
+          "concurrent": false
+        },
+        "timeout_s": 15
+      }
+    ],
+    "ros_binding": [
+      {
+        "id": "robot_inspection_mujoco_ros_inspect_prepare",
+        "robot_system_id": "robot_inspection_mujoco",
+        "task_id": "ros_inspect_prepare",
+        "interface": "/inspection/run_step"
+      },
+      {
+        "id": "robot_inspection_mujoco_ros_inspect_dock",
+        "robot_system_id": "robot_inspection_mujoco",
+        "task_id": "ros_inspect_dock",
+        "interface": "/inspection/run_step"
+      },
+      {
+        "id": "robot_inspection_mujoco_ros_inspect_inspect",
+        "robot_system_id": "robot_inspection_mujoco",
+        "task_id": "ros_inspect_inspect",
+        "interface": "/inspection/run_step"
+      },
+      {
+        "id": "robot_inspection_mujoco_ros_inspect_home",
+        "robot_system_id": "robot_inspection_mujoco",
+        "task_id": "ros_inspect_home",
+        "interface": "/inspection/run_step"
+      },
+      {
+        "id": "robot_inspection_mujoco_ros_inspect_finish",
+        "robot_system_id": "robot_inspection_mujoco",
+        "task_id": "ros_inspect_finish",
+        "interface": "/inspection/run_step"
+      }
+    ],
+    "state_machine": [
+      {
+        "id": "machine_inspection_single",
+        "revision": 1,
+        "robot_system_id": "robot_inspection_mujoco",
+        "name": "单站巡检 · A",
+        "document": {
+          "initial": "root",
+          "states": [
+            {
+              "id": "root",
+              "label": "巡检",
+              "initial": "prepare"
+            },
+            {
+              "id": "prepare",
+              "parent": "root",
+              "label": "准备巡检",
+              "do": "ros:ros_inspect_prepare",
+              "bindings": {
+                "do": {
+                  "inputs": {
+                    "stations": "plan"
+                  }
+                }
+              }
+            },
+            {
+              "id": "dock_a",
+              "parent": "root",
+              "label": "A 站导航停靠",
+              "do": "ros:ros_inspect_dock",
+              "bindings": {
+                "do": {
+                  "inputs": {
+                    "station": "station_a"
+                  }
+                }
+              }
+            },
+            {
+              "id": "inspect_a",
+              "parent": "root",
+              "label": "A 站取景收臂",
+              "do": "ros:ros_inspect_inspect",
+              "bindings": {
+                "do": {
+                  "inputs": {
+                    "station": "station_a"
+                  }
+                }
+              }
+            },
+            {
+              "id": "home",
+              "parent": "root",
+              "label": "返回起点",
+              "do": "ros:ros_inspect_home"
+            },
+            {
+              "id": "finish",
+              "parent": "root",
+              "label": "核对记录",
+              "do": "ros:ros_inspect_finish"
+            },
+            {
+              "id": "done",
+              "parent": "root",
+              "label": "巡检完成",
+              "outcome": "success"
+            },
+            {
+              "id": "partial",
+              "parent": "root",
+              "label": "返航后发现缺拍",
+              "outcome": "failure"
+            },
+            {
+              "id": "failed",
+              "parent": "root",
+              "label": "巡检中断",
+              "outcome": "failure"
+            }
+          ],
+          "transitions": [
+            {
+              "source": "prepare",
+              "target": "dock_a",
+              "event": "completed",
+              "guard": {}
+            },
+            {
+              "source": "dock_a",
+              "target": "inspect_a",
+              "event": "completed",
+              "guard": {}
+            },
+            {
+              "source": "inspect_a",
+              "target": "home",
+              "event": "completed",
+              "guard": {
+                "operator": "equals",
+                "key": "arm_stowed",
+                "value": true
+              }
+            },
+            {
+              "source": "inspect_a",
+              "target": "failed",
+              "event": "completed",
+              "guard": {
+                "operator": "otherwise"
+              }
+            },
+            {
+              "source": "home",
+              "target": "finish",
+              "event": "completed",
+              "guard": {}
+            },
+            {
+              "source": "finish",
+              "target": "done",
+              "event": "completed",
+              "guard": {
+                "operator": "equals",
+                "key": "complete",
+                "value": true
+              }
+            },
+            {
+              "source": "finish",
+              "target": "partial",
+              "event": "completed",
+              "guard": {
+                "operator": "otherwise"
+              }
+            },
+            {
+              "source": "root",
+              "target": "failed",
+              "event": "failed",
+              "guard": {}
+            }
+          ],
+          "variables": {
+            "plan": [
+              "group_a"
+            ],
+            "run_id": null,
+            "arm_stowed": null,
+            "captured_count": 0,
+            "complete": null,
+            "message": null,
+            "manifest": null,
+            "station_a": "group_a"
+          },
+          "variable_contracts": {
+            "plan": {
+              "type": "json"
+            },
+            "run_id": {
+              "type": "string"
+            },
+            "arm_stowed": {
+              "type": "boolean"
+            },
+            "captured_count": {
+              "type": "integer",
+              "unit": "1"
+            },
+            "complete": {
+              "type": "boolean"
+            },
+            "message": {
+              "type": "string"
+            },
+            "manifest": {
+              "type": "string"
+            },
+            "station_a": {
+              "type": "string"
+            }
+          }
+        },
+        "layout": {
+          "positions": {
+            "prepare": [
+              64,
+              96
+            ],
+            "dock_a": [
+              430,
+              96
+            ],
+            "inspect_a": [
+              796,
+              96
+            ],
+            "failed": [
+              1162,
+              96
+            ],
+            "home": [
+              64,
+              330
+            ],
+            "finish": [
+              430,
+              330
+            ],
+            "done": [
+              796,
+              330
+            ],
+            "partial": [
+              796,
+              564
+            ]
+          },
+          "runtime_view": {
+            "badges": [
+              {
+                "label": "收臂",
+                "path": "arm_stowed",
+                "values": {
+                  "true": "已确认",
+                  "false": "未确认"
+                }
+              }
+            ],
+            "metrics": [
+              {
+                "label": "本轮已拍",
+                "path": "captured_count",
+                "unit": "/ 3 张"
+              }
+            ],
+            "states": {
+              "prepare": {
+                "title": "准备巡检",
+                "description": "检查仿真时钟、定位与停稳，创建独立记录目录"
+              },
+              "dock_a": {
+                "title": "A 站导航停靠",
+                "description": "先导航到预靠点，再用激光定位校正车体位姿"
+              },
+              "inspect_a": {
+                "title": "A 站取景收臂",
+                "description": "按站点顺序拍摄三个视角，核对收臂后再离站"
+              },
+              "home": {
+                "title": "返回起点",
+                "description": "按计划结束取景，返回起点并确认停稳"
+              },
+              "finish": {
+                "title": "核对记录",
+                "description": "按本轮站点与视角逐张核验图像和位姿"
+              },
+              "done": {
+                "title": "巡检完成",
+                "description": "已返航并核对本轮全部照片，可分站查看位姿"
+              },
+              "partial": {
+                "title": "返航后发现缺拍",
+                "description": "查看缺失视角和本轮清单，保留已拍照片"
+              },
+              "failed": {
+                "title": "巡检中断",
+                "description": "检查最后一步的回执与停稳状态，确认原因后再启动"
+              }
+            },
+            "outcomes": {
+              "done": {
+                "title": "巡检完成",
+                "description": "已返航并核对本轮全部照片，可分站查看位姿"
+              },
+              "partial": {
+                "title": "返航后发现缺拍",
+                "description": "查看缺失视角和本轮清单，保留已拍照片"
+              },
+              "failed": {
+                "title": "巡检中断",
+                "description": "检查最后一步的回执与停稳状态，确认原因后再启动"
+              }
+            },
+            "artifacts": {
+              "groups": "stations",
+              "items": "views",
+              "image": "image",
+              "labels": {
+                "group_a": "A 站",
+                "group_b": "B 站",
+                "right": "右视",
+                "front": "正视",
+                "left": "左视",
+                "captured": "已拍摄",
+                "missing": "缺拍",
+                "completed": "已完成",
+                "failed": "失败",
+                "not_executed": "未执行"
+              },
+              "summary": {
+                "本轮已拍": "captured_count",
+                "停稳": "stopped",
+                "返航": "return_home",
+                "收臂": "arm_stowed",
+                "结束原因": "message"
+              },
+              "metadata": {
+                "仿真时间 / s": "sim_time",
+                "坐标系": "camera.frame_id",
+                "位置 / m": "camera.position",
+                "四元数 xyzw": "camera.orientation",
+                "关节角 / rad": "joints"
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "machine_inspection_double",
+        "revision": 1,
+        "robot_system_id": "robot_inspection_mujoco",
+        "name": "双站巡检 · A → B",
+        "document": {
+          "initial": "root",
+          "states": [
+            {
+              "id": "root",
+              "label": "巡检",
+              "initial": "prepare"
+            },
+            {
+              "id": "prepare",
+              "parent": "root",
+              "label": "准备巡检",
+              "do": "ros:ros_inspect_prepare",
+              "bindings": {
+                "do": {
+                  "inputs": {
+                    "stations": "plan"
+                  }
+                }
+              }
+            },
+            {
+              "id": "dock_a",
+              "parent": "root",
+              "label": "A 站导航停靠",
+              "do": "ros:ros_inspect_dock",
+              "bindings": {
+                "do": {
+                  "inputs": {
+                    "station": "station_a"
+                  }
+                }
+              }
+            },
+            {
+              "id": "inspect_a",
+              "parent": "root",
+              "label": "A 站取景收臂",
+              "do": "ros:ros_inspect_inspect",
+              "bindings": {
+                "do": {
+                  "inputs": {
+                    "station": "station_a"
+                  }
+                }
+              }
+            },
+            {
+              "id": "dock_b",
+              "parent": "root",
+              "label": "B 站导航停靠",
+              "do": "ros:ros_inspect_dock",
+              "bindings": {
+                "do": {
+                  "inputs": {
+                    "station": "station_b"
+                  }
+                }
+              }
+            },
+            {
+              "id": "inspect_b",
+              "parent": "root",
+              "label": "B 站取景收臂",
+              "do": "ros:ros_inspect_inspect",
+              "bindings": {
+                "do": {
+                  "inputs": {
+                    "station": "station_b"
+                  }
+                }
+              }
+            },
+            {
+              "id": "home",
+              "parent": "root",
+              "label": "返回起点",
+              "do": "ros:ros_inspect_home"
+            },
+            {
+              "id": "finish",
+              "parent": "root",
+              "label": "核对记录",
+              "do": "ros:ros_inspect_finish"
+            },
+            {
+              "id": "done",
+              "parent": "root",
+              "label": "巡检完成",
+              "outcome": "success"
+            },
+            {
+              "id": "partial",
+              "parent": "root",
+              "label": "返航后发现缺拍",
+              "outcome": "failure"
+            },
+            {
+              "id": "failed",
+              "parent": "root",
+              "label": "巡检中断",
+              "outcome": "failure"
+            }
+          ],
+          "transitions": [
+            {
+              "source": "prepare",
+              "target": "dock_a",
+              "event": "completed",
+              "guard": {}
+            },
+            {
+              "source": "dock_a",
+              "target": "inspect_a",
+              "event": "completed",
+              "guard": {}
+            },
+            {
+              "source": "inspect_a",
+              "target": "dock_b",
+              "event": "completed",
+              "guard": {
+                "operator": "equals",
+                "key": "arm_stowed",
+                "value": true
+              }
+            },
+            {
+              "source": "inspect_a",
+              "target": "failed",
+              "event": "completed",
+              "guard": {
+                "operator": "otherwise"
+              }
+            },
+            {
+              "source": "dock_b",
+              "target": "inspect_b",
+              "event": "completed",
+              "guard": {}
+            },
+            {
+              "source": "inspect_b",
+              "target": "home",
+              "event": "completed",
+              "guard": {
+                "operator": "equals",
+                "key": "arm_stowed",
+                "value": true
+              }
+            },
+            {
+              "source": "inspect_b",
+              "target": "failed",
+              "event": "completed",
+              "guard": {
+                "operator": "otherwise"
+              }
+            },
+            {
+              "source": "home",
+              "target": "finish",
+              "event": "completed",
+              "guard": {}
+            },
+            {
+              "source": "finish",
+              "target": "done",
+              "event": "completed",
+              "guard": {
+                "operator": "equals",
+                "key": "complete",
+                "value": true
+              }
+            },
+            {
+              "source": "finish",
+              "target": "partial",
+              "event": "completed",
+              "guard": {
+                "operator": "otherwise"
+              }
+            },
+            {
+              "source": "root",
+              "target": "failed",
+              "event": "failed",
+              "guard": {}
+            }
+          ],
+          "variables": {
+            "plan": [
+              "group_a",
+              "group_b"
+            ],
+            "run_id": null,
+            "arm_stowed": null,
+            "captured_count": 0,
+            "complete": null,
+            "message": null,
+            "manifest": null,
+            "station_a": "group_a",
+            "station_b": "group_b"
+          },
+          "variable_contracts": {
+            "plan": {
+              "type": "json"
+            },
+            "run_id": {
+              "type": "string"
+            },
+            "arm_stowed": {
+              "type": "boolean"
+            },
+            "captured_count": {
+              "type": "integer",
+              "unit": "1"
+            },
+            "complete": {
+              "type": "boolean"
+            },
+            "message": {
+              "type": "string"
+            },
+            "manifest": {
+              "type": "string"
+            },
+            "station_a": {
+              "type": "string"
+            },
+            "station_b": {
+              "type": "string"
+            }
+          }
+        },
+        "layout": {
+          "positions": {
+            "prepare": [
+              64,
+              96
+            ],
+            "dock_a": [
+              430,
+              96
+            ],
+            "inspect_a": [
+              796,
+              96
+            ],
+            "failed": [
+              1162,
+              96
+            ],
+            "dock_b": [
+              430,
+              330
+            ],
+            "inspect_b": [
+              796,
+              330
+            ],
+            "home": [
+              64,
+              564
+            ],
+            "finish": [
+              430,
+              564
+            ],
+            "done": [
+              796,
+              564
+            ],
+            "partial": [
+              1162,
+              564
+            ]
+          },
+          "runtime_view": {
+            "badges": [
+              {
+                "label": "收臂",
+                "path": "arm_stowed",
+                "values": {
+                  "true": "已确认",
+                  "false": "未确认"
+                }
+              }
+            ],
+            "metrics": [
+              {
+                "label": "本轮已拍",
+                "path": "captured_count",
+                "unit": "/ 6 张"
+              }
+            ],
+            "states": {
+              "prepare": {
+                "title": "准备巡检",
+                "description": "检查仿真时钟、定位与停稳，创建独立记录目录"
+              },
+              "dock_a": {
+                "title": "A 站导航停靠",
+                "description": "先导航到预靠点，再用激光定位校正车体位姿"
+              },
+              "inspect_a": {
+                "title": "A 站取景收臂",
+                "description": "按站点顺序拍摄三个视角，核对收臂后再离站"
+              },
+              "dock_b": {
+                "title": "B 站导航停靠",
+                "description": "先导航到预靠点，再用激光定位校正车体位姿"
+              },
+              "inspect_b": {
+                "title": "B 站取景收臂",
+                "description": "按站点顺序拍摄三个视角，核对收臂后再离站"
+              },
+              "home": {
+                "title": "返回起点",
+                "description": "按计划结束取景，返回起点并确认停稳"
+              },
+              "finish": {
+                "title": "核对记录",
+                "description": "按本轮站点与视角逐张核验图像和位姿"
+              },
+              "done": {
+                "title": "巡检完成",
+                "description": "已返航并核对本轮全部照片，可分站查看位姿"
+              },
+              "partial": {
+                "title": "返航后发现缺拍",
+                "description": "查看缺失视角和本轮清单，保留已拍照片"
+              },
+              "failed": {
+                "title": "巡检中断",
+                "description": "检查最后一步的回执与停稳状态，确认原因后再启动"
+              }
+            },
+            "outcomes": {
+              "done": {
+                "title": "巡检完成",
+                "description": "已返航并核对本轮全部照片，可分站查看位姿"
+              },
+              "partial": {
+                "title": "返航后发现缺拍",
+                "description": "查看缺失视角和本轮清单，保留已拍照片"
+              },
+              "failed": {
+                "title": "巡检中断",
+                "description": "检查最后一步的回执与停稳状态，确认原因后再启动"
+              }
+            },
+            "artifacts": {
+              "groups": "stations",
+              "items": "views",
+              "image": "image",
+              "labels": {
+                "group_a": "A 站",
+                "group_b": "B 站",
+                "right": "右视",
+                "front": "正视",
+                "left": "左视",
+                "captured": "已拍摄",
+                "missing": "缺拍",
+                "completed": "已完成",
+                "failed": "失败",
+                "not_executed": "未执行"
+              },
+              "summary": {
+                "本轮已拍": "captured_count",
+                "停稳": "stopped",
+                "返航": "return_home",
+                "收臂": "arm_stowed",
+                "结束原因": "message"
+              },
+              "metadata": {
+                "仿真时间 / s": "sim_time",
+                "坐标系": "camera.frame_id",
+                "位置 / m": "camera.position",
+                "四元数 xyzw": "camera.orientation",
+                "关节角 / rad": "joints"
+              }
+            }
+          }
+        }
+      }
+    ]
+  }
+}

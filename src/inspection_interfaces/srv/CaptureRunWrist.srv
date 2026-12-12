@@ -1,0 +1,13 @@
+# Capture one wrist frame and return where the camera was looking from
+string station
+string view
+# Optional subfolder under records_dir/<station>, e.g. one session per round
+string folder
+# Optional run directory for an externally scheduled inspection
+string run_id
+---
+bool success
+string message
+string image_path
+# MuJoCo camera pose in the simulation world (sim_world)
+geometry_msgs/PoseStamped camera_pose

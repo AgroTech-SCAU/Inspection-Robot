@@ -70,7 +70,7 @@ def generate_launch_description():
         launch_arguments={
             "params_file": params_file,
             "use_sim_time": "true",
-            "autostart": "true",
+            "autostart": LaunchConfiguration("nav_autostart"),
             "use_composition": "False",
         }.items())
 
@@ -84,6 +84,9 @@ def generate_launch_description():
         output="screen")
 
     return LaunchDescription([
+        DeclareLaunchArgument(
+            "nav_autostart", default_value="true",
+            description="自动激活导航；由巡检节点按定位状态激活时关闭"),
         DeclareLaunchArgument(
             "map",
             default_value=PathJoinSubstitution([sim_share, "maps", "room.yaml"]),

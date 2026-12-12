@@ -153,7 +153,7 @@ ros2 launch inspection_robot_mission replay_poses.launch.py
 8. 调试时先用 `git status --short --branch` 确认当前分支和工作区
 9. `/odom` 现在是轮速航迹推算，原地长时间静止也可能缓慢漂移，ICP 会持续拉回，但比较短时轨迹时不要把它当真值，需要真值用 `-p odom_source:=truth`
 10. `mission_node` 启动时若第一条 `/clock` 还没到，`now()` 为 0，代码会等时钟有效后再开始，manifest 的 `started_sim` 应约等于任务节点启动时刻
-11. Nav2 冷启动可能超过 12 s，`inspection_mission.launch.py` 已延迟 **35 s** 启动任务（此前 25 s 曾遇到首次 goal ack 20 s 超时），若仍报“等待动作服务器超时”，继续加大 `TimerAction`
+11. 巡检入口在定位与底盘就绪后请求激活 Nav2，若准备超时，检查仿真时钟、点云匹配、里程计和导航生命周期，工作台模式见[联调步骤](../integration/at/README.md)
 12. `group_b` 的 Spin 需要约 1.2 m 净空，新版本在转向失败时标记本站漏拍
 
 ## 6. 常用命令

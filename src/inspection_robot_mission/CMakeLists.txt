@@ -11,6 +11,10 @@ find_package(behaviortree_cpp_v3 REQUIRED)
 find_package(nav2_behavior_tree REQUIRED)
 find_package(nav2_util REQUIRED)
 find_package(nav2_msgs REQUIRED)
+find_package(action_msgs REQUIRED)
+find_package(std_msgs REQUIRED)
+find_package(sensor_msgs REQUIRED)
+find_package(nav_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(inspection_interfaces REQUIRED)
 find_package(std_srvs REQUIRED)
@@ -26,6 +30,10 @@ ament_target_dependencies(mission_node
   rclcpp_action
   nav2_msgs
   nav2_util
+  action_msgs
+  std_msgs
+  sensor_msgs
+  nav_msgs
   geometry_msgs
   inspection_interfaces
   std_srvs

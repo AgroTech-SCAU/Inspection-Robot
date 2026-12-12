@@ -1,0 +1,26 @@
+# prepare, dock, inspect, home or finish
+string step
+# Required for dock and inspect only
+string station
+# Ordered, non-empty plan for prepare only
+string[] stations
+# Empty for prepare, otherwise the run_id returned by prepare
+string run_id
+---
+# The step finished and it is safe to continue, even if some views are missing
+bool success
+# No pending motion and fresh feedback confirms standstill
+bool stopped
+# Arm position and speed checked against the stow target
+bool arm_stowed
+# All planned views have verifiable evidence
+bool complete
+# Total verified views in this run
+int32 captured_count
+string message
+# Absolute path to the final or aborted manifest
+string manifest
+string run_id
+---
+string phase
+string station
