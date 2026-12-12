@@ -39,6 +39,7 @@
 #include "yaml-cpp/yaml.h"
 #include "inspection_interfaces/srv/inspect_run_views.hpp"
 #include "inspection_interfaces/srv/capture_run_wrist.hpp"
+#include "inspection_interfaces/srv/capture_wrist.hpp"
 #include "rclcpp_action/rclcpp_action.hpp"
 #include "std_msgs/msg/string.hpp"
 #include "motion_health.hpp"
@@ -131,6 +132,11 @@ std::vector<StationConfig> load_stations(const std::string & path)
     if (station.name.empty() || !goal) {
       throw std::runtime_error("每个站点都需要 name 和 goal：" + path);
     }
+    if (std::any_of(result.begin(), result.end(), [&](const auto & other) {
+      return other.name == station.name;
+    })) {
+      throw std::runtime_error("站点名称重复 " + station.name);
+    }
     station.x = goal["x"] ? goal["x"].as<double>() : 0.0;
     station.y = goal["y"] ? goal["y"].as<double>() : 0.0;
     station.yaw = goal["yaw"] ? goal["yaw"].as<double>() : 0.0;
@@ -151,6 +157,10 @@ std::vector<StationConfig> load_stations(const std::string & path)
       station.face_yaw = node["face_yaw"].as<double>();
     }
 
+    if (!std::isfinite(station.x) || !std::isfinite(station.y) ||
+      !std::isfinite(station.yaw) || !std::isfinite(station.face_yaw)) {
+      throw std::runtime_error("站点位置或朝向无效 " + station.name);
+    }
     const YAML::Node views = node["views"];
     if (!views || !views.IsSequence() || views.size() != 3) {
       throw std::runtime_error("站点 " + station.name + " 必须配置正好 3 个视角");
@@ -160,6 +170,11 @@ std::vector<StationConfig> load_stations(const std::string & path)
       view.name = view_node["name"] ? view_node["name"].as<std::string>() : "";
       if (view.name.empty()) {
         throw std::runtime_error("站点 " + station.name + " 存在没有 name 的视角");
+      }
+      if (std::any_of(station.views.begin(), station.views.end(), [&](const auto & other) {
+        return other.name == view.name;
+      })) {
+        throw std::runtime_error("站点 " + station.name + " 视角名称重复 " + view.name);
       }
       const YAML::Node pose_node = view_node["arm_pose"];
       if (!pose_node) {
@@ -440,12 +455,13 @@ public:
 
     health_ = std::make_unique<MotionHealth>(*this, stow_pose);
     arm_check_ = create_client<inspection_interfaces::srv::SetArmPose>("/arm/set_pose");
-    camera_check_ = create_client<inspection_interfaces::srv::CaptureRunWrist>("/inspection/capture");
     at_mode_ = get_parameter("at_mode").as_bool();
     if (at_mode_) {
+      camera_check_ = create_client<inspection_interfaces::srv::CaptureRunWrist>("/inspection/capture");
       initialize_steps();
       return;
     }
+    camera_check_ = create_client<inspection_interfaces::srv::CaptureWrist>("/wrist/capture");
     inspect_client_ = create_client<InspectThreeViewsService>("/inspect/three_views");
 
     run_service_ = create_service<Trigger>(
@@ -464,6 +480,7 @@ public:
           return;
         }
         run_requested_ = true;
+        deadline_ = Wall::now() + std::chrono::seconds(60);
         response->success = true;
         response->message = "任务已排队";
       });
@@ -472,6 +489,7 @@ public:
     exit_after_run_ = get_parameter("exit_after_run").as_bool();
     if (autostart_) {
       run_requested_ = true;
+      deadline_ = Wall::now() + std::chrono::seconds(60);
     }
     RCLCPP_INFO(
       get_logger(), "多站巡检就绪：%zu 个站点，配置 %s",
@@ -489,7 +507,17 @@ public:
       return;
     }
     const double sim_now = now().seconds();
-    if (!readiness().empty()) {
+    const auto pending = readiness();
+    if (!pending.empty()) {
+      if (Wall::now() >= deadline_) {
+        RCLCPP_ERROR(get_logger(), "启动前检查超时，未下发动作 %s", pending.c_str());
+        startup_failed_ = true;
+        return;
+      }
+      if (pending != last_feedback_) {
+        RCLCPP_INFO(get_logger(), "%s", pending.c_str());
+        last_feedback_ = pending;
+      }
       run_requested_ = true;
       return;
     }
@@ -518,7 +546,7 @@ public:
     phase_ = Phase::InitialStow;
     tree_ready_ = true;
     RCLCPP_INFO(
-      get_logger(), "开始多站巡检，共 %zu 个站点", stations_.size());
+      get_logger(), "开始巡检，共 %zu 个站点", at_mode_ ? plan_.stations.size() : stations_.size());
   }
 
   BT::NodeStatus tick()
@@ -614,6 +642,7 @@ public:
   }
 
   bool active() const {return active_;}
+  bool startup_failed() const {return startup_failed_;}
   bool exit_after_run() const {return exit_after_run_;}
 
 private:
@@ -902,7 +931,8 @@ private:
     tree_ready_ = true;
     RCLCPP_INFO(
       get_logger(), "站点 %zu/%zu：%s，%s (%.2f, %.2f, %.2f)，%zu 个视角",
-      index + 1, stations_.size(), station.name.c_str(),
+      at_mode_ ? plan_.index + 1 : index + 1,
+      at_mode_ ? plan_.stations.size() : stations_.size(), station.name.c_str(),
       approach ? "预对准点" : "停车", x, y, station.yaw, station.views.size());
   }
 
@@ -1236,12 +1266,13 @@ private:
     return path;
   }
 
+  bool startup_failed_ = false;
   bool at_mode_ = false;
   bool blocked_ = false;
   RunPlan plan_;
   std::unique_ptr<MotionHealth> health_;
   rclcpp::Client<inspection_interfaces::srv::SetArmPose>::SharedPtr arm_check_;
-  rclcpp::Client<inspection_interfaces::srv::CaptureRunWrist>::SharedPtr camera_check_;
+  rclcpp::ClientBase::SharedPtr camera_check_;
   rclcpp_action::Server<Step>::SharedPtr step_server_;
   std::shared_ptr<Goal> goal_;
   rclcpp::Service<Trigger>::SharedPtr ready_service_, stop_service_;
@@ -1302,6 +1333,10 @@ int main(int argc, char ** argv)
   while (rclcpp::ok()) {
     executor.spin_some(std::chrono::milliseconds(10));
     node->start_if_requested();
+    if (node->exit_after_run() && node->startup_failed()) {
+      rclcpp::shutdown();
+      return 1;
+    }
     if (node->active()) {
       const BT::NodeStatus status = node->tick();
       if (status == BT::NodeStatus::RUNNING) {

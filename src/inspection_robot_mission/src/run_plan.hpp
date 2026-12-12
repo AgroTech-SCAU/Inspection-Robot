@@ -120,7 +120,6 @@ public:
     doc["return_home"] = returned;
     doc["stopped"] = out.stopped;
     doc["arm_stowed"] = out.arm_stowed;
-    doc["message"] = out.message;
     if (!out.success) {doc["abort_reason"] = out.message;}
     doc["missing_views"] = YAML::Node(YAML::NodeType::Sequence);
     out.captured_count = 0;
@@ -160,6 +159,10 @@ public:
       out.complete = out.complete && complete;
     }
     if (!persist) {return;}
+    if (out.success) {
+      out.message = out.complete ? "已返航，计划视角全部核实" : "已返航，部分视角缺失或未核实";
+    }
+    doc["message"] = out.message;
     doc["captured_count"] = out.captured_count;
     doc["complete"] = out.complete;
     const Path path = directory / "manifest.yaml";
