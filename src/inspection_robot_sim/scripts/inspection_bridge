@@ -19,6 +19,7 @@ import rclpy
 from geometry_msgs.msg import PoseStamped, TransformStamped, Twist
 from inspection_interfaces.srv import CaptureRunWrist, CaptureWrist, SetArmPose
 from nav_msgs.msg import Odometry
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rosgraph_msgs.msg import Clock
@@ -926,6 +927,8 @@ def main():
             node.advance()
             rclpy.spin_once(node, timeout_sec=0)
             node.poll_capture_key()
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
     finally:
         if viewer is not None:
             viewer.close()
