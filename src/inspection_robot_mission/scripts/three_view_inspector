@@ -15,7 +15,9 @@ import time
 
 import rclpy
 from geometry_msgs.msg import PoseStamped
-from inspection_interfaces.srv import CaptureWrist, InspectThreeViews, SetArmPose
+from inspection_interfaces.srv import (
+    CaptureRunWrist, CaptureWrist, InspectRunViews, InspectThreeViews, SetArmPose,
+)
 from nav_msgs.msg import Odometry
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
@@ -51,12 +53,16 @@ class ThreeViewInspector(Node):
             SetArmPose, "/arm/set_pose", callback_group=group)
         self.capture_client = self.create_client(
             CaptureWrist, "/wrist/capture", callback_group=group)
+        self.run_capture_client = self.create_client(
+            CaptureRunWrist, "/inspection/capture", callback_group=group)
         self.create_subscription(
             Odometry, "/odom", self.on_odom, 10, callback_group=group)
         self.create_service(
             InspectThreeViews, "/inspect/three_views", self.on_inspect,
             callback_group=group)
 
+        self.create_service(
+            InspectRunViews, "/inspection/views", self.on_inspect, callback_group=group)
         self.busy = threading.Lock()
         self.cancelled_run = ""
         self.create_subscription(
@@ -135,11 +141,16 @@ class ThreeViewInspector(Node):
         return result.success, result.pillar_clear, result.message
 
     def capture(self, station, view, run_id):
-        request = CaptureWrist.Request()
+        if run_id:
+            request = CaptureRunWrist.Request()
+            request.run_id = run_id
+            client = self.run_capture_client
+        else:
+            request = CaptureWrist.Request()
+            client = self.capture_client
         request.station = station
         request.view = view
-        request.run_id = run_id
-        response = self.call_service(self.capture_client, request, self.capture_timeout)
+        response = self.call_service(client, request, self.capture_timeout)
         if response is None:
             return False, "拍照服务超时", None
         if not response.success:
@@ -163,8 +174,10 @@ class ThreeViewInspector(Node):
             self.busy.release()
 
     def inspect(self, request, response):
+        run_id = getattr(request, "run_id", "")
+
         def cancelled():
-            return bool(request.run_id) and self.cancelled_run == request.run_id
+            return bool(run_id) and self.cancelled_run == run_id
 
         view_names = list(request.view_names)
         poses = [float(value) for value in request.arm_poses]
@@ -222,7 +235,7 @@ class ThreeViewInspector(Node):
                 for attempt in range(2):
                     if cancelled():
                         break
-                    captured, error, result = self.capture(request.station, view, request.run_id)
+                    captured, error, result = self.capture(request.station, view, run_id)
                     if captured:
                         break
                     self.get_logger().warn(

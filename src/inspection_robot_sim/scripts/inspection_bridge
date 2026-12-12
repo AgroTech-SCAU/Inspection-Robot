@@ -17,7 +17,7 @@ import mujoco
 import numpy as np
 import rclpy
 from geometry_msgs.msg import PoseStamped, TransformStamped, Twist
-from inspection_interfaces.srv import CaptureWrist, SetArmPose
+from inspection_interfaces.srv import CaptureRunWrist, CaptureWrist, SetArmPose
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
@@ -273,6 +273,7 @@ class InspectionBridge(Node):
             Float64MultiArray, "/arm/joint_target", self.on_arm_target, 10)
         self.create_service(SetArmPose, "/arm/set_pose", self.on_set_arm_pose)
         self.create_service(CaptureWrist, "/wrist/capture", self.on_capture_wrist)
+        self.create_service(CaptureRunWrist, "/inspection/capture", self.on_capture_wrist)
 
         self.tf_broadcaster = TransformBroadcaster(self)
         self.static_broadcaster = StaticTransformBroadcaster(self)
@@ -666,10 +667,11 @@ class InspectionBridge(Node):
             stamp = sim_stamp(self.data.time)
             self.arm_phase = f"Capture {safe_name(request.station)}/{safe_name(request.view)}"
             root = self.records_dir
-            if request.run_id:
-                if safe_name(request.run_id) != request.run_id:
+            run_id = getattr(request, "run_id", "")
+            if run_id:
+                if safe_name(run_id) != run_id:
                     raise ValueError("巡检轮次标识无效")
-                root = root / request.run_id
+                root = root / run_id
                 if not root.is_dir() or root.is_symlink():
                     raise ValueError("未找到当前轮次的记录目录")
             station_dir = root / safe_name(request.station)
@@ -696,7 +698,7 @@ class InspectionBridge(Node):
             pose.pose.orientation.w = float(w)
 
             path.with_suffix(".yaml").write_text(
-                (f'run_id: "{request.run_id}"\n' if request.run_id else "")
+                (f'run_id: "{run_id}"\n' if run_id else "")
                 + f"station: {request.station}\n"
                 f"view: {request.view}\n"
                 f"sim_time: {self.data.time:.3f}\n"
