@@ -1,9 +1,13 @@
 """Start the simulator, Nav2 and the multi-station inspection mission"""
 
+import socket
 from pathlib import Path
 
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, TimerAction
+from launch.actions import (
+    DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction, RegisterEventHandler,
+)
+from launch.event_handlers import OnShutdown
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
@@ -12,11 +16,27 @@ from launch_ros.substitutions import FindPackageShare
 from nav2_common.launch import RewrittenYaml
 
 
+def claim_domain(context):
+    # The Linux abstract socket is local to the machine and automatically released
+    # even when a launcher dies without handling its shutdown event
+    domain = int(context.environment.get("ROS_DOMAIN_ID", "0"))
+    lease = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    try:
+        lease.bind(f"\0inspection_robot_mission_{domain}")
+    except OSError as error:
+        lease.close()
+        raise RuntimeError(f"ROS 域 {domain} 已有巡检任务，请先关闭原有入口") from error
+
+    def release(_context):
+        lease.close()
+
+    return [RegisterEventHandler(OnShutdown(on_shutdown=[OpaqueFunction(function=release)]))]
+
+
 def generate_launch_description():
     sim_share = FindPackageShare("inspection_robot_sim")
     mission_share = FindPackageShare("inspection_robot_mission")
-    # The mission does not require a specific arrival heading: the arm's joint1
-    # is recomputed from the yaw the chassis actually stopped at
+    # The mission aligns the chassis itself using the measured arrival heading
     params = RewrittenYaml(
         source_file=PathJoinSubstitution([sim_share, "config", "nav2_params.yaml"]),
         param_rewrites={"yaw_goal_tolerance": "3.15"},
@@ -40,6 +60,7 @@ def generate_launch_description():
         output="screen",
         parameters=[{
             "use_sim_time": True,
+            "at_mode": LaunchConfiguration("at_mode"),
             "autostart": LaunchConfiguration("autostart"),
             "exit_after_run": LaunchConfiguration("exit_after_run"),
             "continue_on_failure": LaunchConfiguration("continue_on_failure"),
@@ -68,6 +89,8 @@ def generate_launch_description():
                 [mission_share, "config", "stations.yaml"]),
             description="多站巡检配置文件"),
         DeclareLaunchArgument(
+            "at_mode", default_value="false", description="使用外部调度，关闭原生巡检入口"),
+        DeclareLaunchArgument(
             "autostart", default_value="true", description="启动后自动执行一轮巡检"),
         DeclareLaunchArgument(
             "continue_on_failure", default_value="true",
@@ -91,8 +114,8 @@ def generate_launch_description():
             "records_dir",
             default_value=str(Path.cwd() / "inspection_records"),
             description="按站点归档的图像、元数据和 manifest 目录"),
+        OpaqueFunction(function=claim_domain),
         navigation,
         inspector,
-        # Give map_server, the ICP localizer and the Nav2 action servers time to activate
-        TimerAction(period=35.0, actions=[mission]),
+        mission,
     ])
