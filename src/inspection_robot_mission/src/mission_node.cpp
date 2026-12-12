@@ -37,6 +37,12 @@
 #include "tf2_ros/buffer.h"
 #include "tf2_ros/transform_listener.h"
 #include "yaml-cpp/yaml.h"
+#include "inspection_interfaces/srv/inspect_run_views.hpp"
+#include "inspection_interfaces/srv/capture_run_wrist.hpp"
+#include "rclcpp_action/rclcpp_action.hpp"
+#include "std_msgs/msg/string.hpp"
+#include "motion_health.hpp"
+#include "run_plan.hpp"
 
 namespace
 {
@@ -108,40 +114,6 @@ std::string yaml_quote(const std::string & text)
   }
   return "\"" + escaped + "\"";
 }
-
-struct ViewConfig
-{
-  std::string name;
-  std::string arm_pose;
-};
-
-struct StationConfig
-{
-  std::string name;
-  double x = 0.0;
-  double y = 0.0;
-  double yaw = 0.0;
-  double approach_distance = 0.0;
-  double approach_stop_margin = 0.035;
-  bool has_face_yaw = false;
-  double face_yaw = 0.0;
-  std::vector<ViewConfig> views;
-};
-
-struct ViewResult
-{
-  std::string name;
-  bool captured = false;
-  std::string image;
-  geometry_msgs::msg::PoseStamped camera;
-};
-
-struct StationResult
-{
-  StationConfig config;
-  bool completed = false;
-  std::vector<ViewResult> views;
-};
 
 std::vector<StationConfig> load_stations(const std::string & path)
 {
@@ -413,9 +385,15 @@ public:
   using Trigger = std_srvs::srv::Trigger;
   using InspectThreeViewsService = inspection_interfaces::srv::InspectThreeViews;
 
+  using Wall = std::chrono::steady_clock;
+  using RunViews = inspection_interfaces::srv::InspectRunViews;
+  using Step = inspection_interfaces::action::RunStep;
+  using Goal = rclcpp_action::ServerGoalHandle<Step>;
+
   MissionNode()
   : Node("inspection_mission")
   {
+    declare_parameter("at_mode", false);
     declare_parameter("autostart", false);
     declare_parameter("exit_after_run", false);
     declare_parameter("continue_on_failure", true);
@@ -460,6 +438,14 @@ public:
     factory_.registerNodeType<SetArmPoseAction>("SetArmPose");
     factory_.registerNodeType<SetArmPoseAction>("RetractArm");
 
+    health_ = std::make_unique<MotionHealth>(*this, stow_pose);
+    arm_check_ = create_client<inspection_interfaces::srv::SetArmPose>("/arm/set_pose");
+    camera_check_ = create_client<inspection_interfaces::srv::CaptureRunWrist>("/inspection/capture");
+    at_mode_ = get_parameter("at_mode").as_bool();
+    if (at_mode_) {
+      initialize_steps();
+      return;
+    }
     inspect_client_ = create_client<InspectThreeViewsService>("/inspect/three_views");
 
     run_service_ = create_service<Trigger>(
@@ -472,7 +458,7 @@ public:
           response->message = abort_reason_ + "，检查现场后重启任务节点";
           return;
         }
-        if (active_) {
+        if (active_ || run_requested_) {
           response->success = false;
           response->message = "任务正在执行";
           return;
@@ -503,8 +489,7 @@ public:
       return;
     }
     const double sim_now = now().seconds();
-    if (sim_now <= 0.0) {
-      // The first /clock message may not have arrived yet when the node starts
+    if (!readiness().empty()) {
       run_requested_ = true;
       return;
     }
@@ -515,6 +500,11 @@ public:
     return_home_ok_ = false;
     started_sim_ = sim_now;
     active_ = true;
+    start_stow();
+  }
+
+  void start_stow()
+  {
     tree_ = factory_.createTreeFromText(
       R"(<root main_tree_to_execute="Stow">
            <BehaviorTree ID="Stow">
@@ -534,6 +524,15 @@ public:
   BT::NodeStatus tick()
   {
     if (!active_) {
+      return BT::NodeStatus::RUNNING;
+    }
+    if (at_mode_) {
+      try {
+        tick_step();
+      } catch (const std::exception & error) {
+        blocked_ = true;
+        verify_stop(error.what());
+      }
       return BT::NodeStatus::RUNNING;
     }
     if (phase_ == Phase::Inspect) {
@@ -560,6 +559,11 @@ public:
       }
       return BT::NodeStatus::RUNNING;
     }
+    return tick_tree();
+  }
+
+  BT::NodeStatus tick_tree()
+  {
     if (!tree_ready_) {
       return BT::NodeStatus::RUNNING;
     }
@@ -570,7 +574,13 @@ public:
     }
 
     tree_ready_ = false;
+    if (at_mode_ && status != BT::NodeStatus::SUCCESS) {
+      if (phase_ == Phase::InitialStow) {blocked_ = true;}
+      verify_stop(last_feedback_ + "失败");
+      return status;
+    }
     if (phase_ == Phase::InitialStow) {
+      if (at_mode_) {verify_stop(); return status;}
       if (status != BT::NodeStatus::SUCCESS) {
         return abort_parked("起步前未确认底盘停稳与机械臂收纳");
       }
@@ -579,7 +589,7 @@ public:
     }
     if (phase_ == Phase::Home) {
       return_home_ok_ = (status == BT::NodeStatus::SUCCESS);
-      finish_mission();
+      if (at_mode_) {verify_stop();} else {finish_mission();}
       return status;
     }
     if (phase_ == Phase::Align || phase_ == Phase::ApproachAlign) {
@@ -607,6 +617,259 @@ public:
   bool exit_after_run() const {return exit_after_run_;}
 
 private:
+  std::string readiness()
+  {
+    if (blocked_) {return "上次动作未确认停止，请核查后重启";}
+    if (!health_->navigation_ready()) {return "等待 Nav2 激活";}
+    if (!health_->localized() || !current_base_pose()) {return "等待新鲜的定位与坐标变换";}
+    if (!arm_check_->service_is_ready() || !camera_check_->service_is_ready() ||
+      !(at_mode_ ? run_views_->service_is_ready() : inspect_client_->service_is_ready()))
+    {
+      return "等待机械臂和拍摄服务";
+    }
+    if (!health_->base_stopped()) {return "等待连续停稳的里程计与导航终态";}
+    return "";
+  }
+
+  void initialize_steps()
+  {
+    run_views_ = create_client<RunViews>("/inspection/views");
+    cancel_views_ = create_publisher<std_msgs::msg::String>("/inspection/cancel_views", 10);
+    ready_service_ = create_service<Trigger>(
+      "/inspection/ready", [this](Trigger::Request::SharedPtr, Trigger::Response::SharedPtr res) {
+        res->message = active_ ? "已有步骤正在执行" : readiness();
+        res->success = res->message.empty();
+        if (res->success) {res->message = "已就绪";}
+      });
+    stop_service_ = create_service<Trigger>(
+      "/inspection/confirm_stopped",
+      [this](Trigger::Request::SharedPtr, Trigger::Response::SharedPtr res) {
+        res->success = !active_ && !blocked_ && health_->base_stopped() && health_->stowed();
+        res->message = res->success ? "无活动动作，已停稳并收臂" : "尚未确认停止和收臂";
+      });
+    step_server_ = rclcpp_action::create_server<Step>(
+      this, "/inspection/run_step",
+      [this](const rclcpp_action::GoalUUID &, std::shared_ptr<const Step::Goal> goal) {
+        if (active_ || blocked_ || !plan_.valid(*goal, stations_)) {
+          RCLCPP_WARN(get_logger(), "拒绝巡检步骤 %s，当前应为 %s",
+            goal->step.c_str(), plan_.next.c_str());
+          return rclcpp_action::GoalResponse::REJECT;
+        }
+        return rclcpp_action::GoalResponse::ACCEPT_AND_EXECUTE;
+      },
+      [this](const std::shared_ptr<Goal> goal) {
+        return goal == goal_ ? rclcpp_action::CancelResponse::ACCEPT :
+               rclcpp_action::CancelResponse::REJECT;
+      },
+      [this](const std::shared_ptr<Goal> goal) {
+        goal_ = goal;
+        active_ = true;
+        phase_ = Phase::Idle;
+        step_error_.clear();
+        last_feedback_.clear();
+        const auto & request = *goal->get_goal();
+        const int timeout = request.step == "prepare" ? 60000 :
+          request.step == "inspect" ? inspect_timeout_ms_ :
+          request.step == "dock" ? nav_timeout_ms_ + 100000 :
+          request.step == "home" ? 130000 : 5000;
+        deadline_ = Wall::now() + std::chrono::milliseconds(timeout);
+        if (request.step == "prepare") {
+          std::ostringstream uuid;
+          for (auto byte : goal->get_goal_id()) {
+            uuid << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(byte);
+          }
+          results_.clear();
+          return_home_ok_ = false;
+          started_sim_ = now().seconds();
+          try {
+            plan_.begin(uuid.str(), records_dir_, request, stations_);
+          } catch (const std::exception & error) {
+            auto out = std::make_shared<Step::Result>();
+            out->message = std::string("创建轮次目录失败，未下发动作 ") + error.what();
+            out->stopped = health_->base_stopped() && health_->stowed();
+            out->arm_stowed = health_->stowed();
+            goal_->abort(out);
+            goal_.reset();
+            active_ = false;
+          }
+        }
+      });
+    RCLCPP_INFO(get_logger(), "分步巡检已启动，等待 /inspection/run_step");
+  }
+
+  void feedback(const std::string & phase)
+  {
+    if (phase == last_feedback_ || goal_->is_canceling()) {return;}
+    last_feedback_ = phase;
+    auto data = std::make_shared<Step::Feedback>();
+    data->phase = phase;
+    data->station = goal_->get_goal()->station;
+    goal_->publish_feedback(data);
+    RCLCPP_INFO(get_logger(), "%s %s", data->station.c_str(), phase.c_str());
+  }
+
+  void verify_stop(const std::string & error = "")
+  {
+    if (step_error_.empty()) {step_error_ = error;}
+    if (tree_ready_) {tree_.haltTree();}
+    tree_ready_ = false;
+    phase_ = Phase::Verifying;
+    health_->reset();
+    deadline_ = Wall::now() + std::chrono::seconds(4);
+    feedback("核对停稳与收臂");
+  }
+
+  void end_step()
+  {
+    const auto & request = *goal_->get_goal();
+    auto out = std::make_shared<Step::Result>();
+    out->run_id = plan_.id;
+    out->arm_stowed = health_->stowed();
+    out->stopped = !blocked_ && out->arm_stowed && health_->base_stopped();
+    if (!out->stopped) {
+      blocked_ = true;
+      step_error_ += " 停止或收臂未确认";
+    }
+    if (goal_->is_canceling() && step_error_.empty()) {step_error_ = "步骤已取消";}
+    out->success = step_error_.empty();
+    out->message = out->success ?
+      (request.step == "inspect" ? results_.back().message : "步骤已完成") : step_error_;
+    const bool closing = !out->success || request.step == "finish";
+    try {
+      plan_.summarize(results_, request.station, return_home_ok_, started_sim_, now().seconds(),
+        closing, *out);
+    } catch (const std::exception & error) {
+      out->success = false;
+      out->message = std::string("写入巡检清单失败 ") + error.what();
+    }
+    if (out->success) {
+      plan_.advance();
+      goal_->succeed(out);
+    } else {
+      plan_.next = "prepare";
+      if (goal_->is_canceling()) {goal_->canceled(out);} else {goal_->abort(out);}
+    }
+    RCLCPP_INFO(get_logger(), "%s %s，共 %d 张，清单 %s",
+      request.step.c_str(), out->message.c_str(), out->captured_count, out->manifest.c_str());
+    goal_.reset();
+    active_ = false;
+    phase_ = Phase::Idle;
+  }
+
+  void start_step()
+  {
+    const auto & request = *goal_->get_goal();
+    if (request.step == "finish") {
+      verify_stop();
+      return;
+    }
+    const auto pending = readiness();
+    if (!pending.empty()) {
+      feedback(pending);
+      return;
+    }
+    if (request.step == "prepare") {
+      started_sim_ = now().seconds();
+      start_stow();
+      return;
+    }
+    if (!health_->stowed()) {
+      feedback("等待确认收臂");
+      return;
+    }
+    if (request.step == "home") {
+      prepare_home();
+      return;
+    }
+    const auto & target = plan_.stations.at(plan_.index);
+    station_index_ = std::distance(stations_.begin(),
+      std::find_if(stations_.begin(), stations_.end(),
+        [&](const auto & st) {return st.name == target.name;}));
+    if (request.step == "dock") {
+      prepare_station(station_index_);
+      return;
+    }
+    auto pose = current_base_pose();
+    if (!pose || !docked_pose_ ||
+      std::hypot(pose->x - docked_pose_->x, pose->y - docked_pose_->y) > 0.08 ||
+      std::abs(heading_error(pose->yaw, docked_pose_->yaw)) > kHeadingTolerance)
+    {
+      verify_stop("停靠位置发生变化，取消取景");
+      return;
+    }
+    auto views = std::make_shared<RunViews::Request>();
+    fill_views(*views, target);
+    views->run_id = plan_.id;
+    auto pending_views = run_views_->async_send_request(views);
+    inspect_request_id_ = pending_views.request_id;
+    run_future_ = pending_views.share();
+    phase_ = Phase::Inspect;
+    feedback("三视角取景与收臂");
+  }
+
+  void tick_step()
+  {
+    if (phase_ == Phase::Verifying) {
+      if (blocked_ || (health_->base_stopped() && health_->stowed()) || Wall::now() >= deadline_) {
+        end_step();
+      }
+      return;
+    }
+    if (step_error_.empty() && (goal_->is_canceling() || Wall::now() >= deadline_)) {
+      step_error_ = goal_->is_canceling() ? "已取消巡检步骤" : "巡检步骤超时 " + last_feedback_;
+      if (phase_ == Phase::Inspect || phase_ == Phase::InitialStow) {
+        // Service calls cannot be revoked after dispatch, drain the current
+        // movement and wait for the inspector's explicit stow response
+        deadline_ = Wall::now() + std::chrono::seconds(30);
+      } else {
+        verify_stop();
+        return;
+      }
+    }
+    if (phase_ == Phase::Idle) {
+      start_step();
+      return;
+    }
+    if (phase_ == Phase::Inspect) {
+      if (!step_error_.empty() && Wall::now() >= next_cancel_) {
+        std_msgs::msg::String cancel;
+        cancel.data = plan_.id;
+        cancel_views_->publish(cancel);
+        next_cancel_ = Wall::now() + std::chrono::milliseconds(200);
+      }
+      if (run_future_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        auto response = run_future_.get();
+        record_station_response(response);
+        blocked_ = !response->arm_stowed;
+        verify_stop(blocked_ ? "三视角服务未确认收臂" : "");
+      } else if (Wall::now() >= deadline_) {
+        run_views_->remove_pending_request(inspect_request_id_);
+        blocked_ = true;
+        verify_stop("三视角服务未返回");
+      }
+      return;
+    }
+    if (phase_ == Phase::InitialStow && !step_error_.empty() && Wall::now() >= deadline_) {
+      blocked_ = true;
+      verify_stop("收臂服务未返回");
+      return;
+    }
+    if (phase_ != Phase::InitialStow && (!health_->localized() || !health_->navigation_ready())) {
+      verify_stop("导航或定位反馈中断");
+      return;
+    }
+    switch (phase_) {
+      case Phase::InitialStow: feedback("起步前收臂"); break;
+      case Phase::ApproachNav: feedback("导航到预对准点"); break;
+      case Phase::ApproachAlign: feedback("进站前对准"); break;
+      case Phase::Nav: feedback("进站停车"); break;
+      case Phase::Align: feedback("校准拍摄朝向"); break;
+      case Phase::Home: feedback("返航"); break;
+      default: break;
+    }
+    tick_tree();
+  }
+
   BT::Blackboard::Ptr common_blackboard()
   {
     auto blackboard = BT::Blackboard::create();
@@ -711,18 +974,29 @@ private:
       station.name.c_str(), align_attempts_, base->yaw, target, delta);
   }
 
-  void prepare_inspect(size_t index)
+  template<class Request>
+  void fill_views(Request & request, const StationConfig & station)
   {
-    const StationConfig & station = stations_[index];
-    auto request = std::make_shared<InspectThreeViewsService::Request>();
-    request->station = station.name;
-    request->stow_pose = parse_pose(home_pose_);
+    request.station = station.name;
+    request.stow_pose = parse_pose(home_pose_);
     for (const auto & view : station.views) {
-      request->view_names.push_back(view.name);
+      request.view_names.push_back(view.name);
       for (double value : parse_pose(view.arm_pose)) {
-        request->arm_poses.push_back(value);
+        request.arm_poses.push_back(value);
       }
     }
+  }
+
+  void prepare_inspect(size_t index)
+  {
+    if (at_mode_) {
+      docked_pose_ = current_base_pose();
+      verify_stop(docked_pose_ ? "" : "缺少到站定位");
+      return;
+    }
+    const StationConfig & station = stations_[index];
+    auto request = std::make_shared<InspectThreeViewsService::Request>();
+    fill_views(*request, station);
     if (!inspect_client_->wait_for_service(std::chrono::seconds(5))) {
       RCLCPP_ERROR(get_logger(), "三视角巡检服务不可用");
       record_station_failure();
@@ -748,6 +1022,7 @@ private:
 
   void fail_alignment(const char * reason)
   {
+    if (at_mode_) {verify_stop(reason); return;}
     RCLCPP_WARN(get_logger(), "站点 %s 跳过拍摄：%s",
       stations_[station_index_].name.c_str(), reason);
     record_station_failure();
@@ -809,8 +1084,8 @@ private:
     RCLCPP_INFO(get_logger(), "全部站点结束，返航");
   }
 
-  bool record_station_response(
-    const std::shared_ptr<InspectThreeViewsService::Response> & response)
+  template<class Response>
+  bool record_station_response(const std::shared_ptr<Response> & response)
   {
     StationResult result;
     result.config = stations_[station_index_];
@@ -840,6 +1115,7 @@ private:
       }
       result.views.push_back(view_result);
     }
+    result.message = response->message;
     result.completed = response->success && response->arm_stowed &&
       captured == result.views.size();
     results_.push_back(result);
@@ -960,6 +1236,22 @@ private:
     return path;
   }
 
+  bool at_mode_ = false;
+  bool blocked_ = false;
+  RunPlan plan_;
+  std::unique_ptr<MotionHealth> health_;
+  rclcpp::Client<inspection_interfaces::srv::SetArmPose>::SharedPtr arm_check_;
+  rclcpp::Client<inspection_interfaces::srv::CaptureRunWrist>::SharedPtr camera_check_;
+  rclcpp_action::Server<Step>::SharedPtr step_server_;
+  std::shared_ptr<Goal> goal_;
+  rclcpp::Service<Trigger>::SharedPtr ready_service_, stop_service_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr cancel_views_;
+  rclcpp::Client<RunViews>::SharedPtr run_views_;
+  std::shared_future<RunViews::Response::SharedPtr> run_future_;
+  std::optional<PlanarPose> docked_pose_;
+  std::string step_error_, last_feedback_;
+  Wall::time_point deadline_, next_cancel_;
+
   BT::BehaviorTreeFactory factory_;
   BT::Tree tree_;
   rclcpp::Service<Trigger>::SharedPtr run_service_;
@@ -977,7 +1269,7 @@ private:
   std::chrono::steady_clock::time_point inspect_deadline_;
   int64_t inspect_request_id_ = 0;
   size_t station_index_ = 0;
-  enum class Phase {Idle, InitialStow, ApproachNav, ApproachAlign, Nav, Align, Inspect, Home};
+  enum class Phase {Idle, InitialStow, ApproachNav, ApproachAlign, Nav, Align, Inspect, Home, Verifying};
   Phase phase_ = Phase::Idle;
   bool run_requested_ = false;
   bool active_ = false;
