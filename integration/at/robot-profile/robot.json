@@ -663,7 +663,7 @@
     "state_machine": [
       {
         "id": "machine_inspection_single",
-        "revision": 1,
+        "revision": 2,
         "robot_system_id": "robot_inspection_mujoco",
         "name": "单站巡检 · A",
         "document": {
@@ -671,59 +671,14 @@
           "states": [
             {
               "id": "root",
-              "label": "巡检",
-              "initial": "prepare"
+              "initial": "running",
+              "label": "巡检状态"
             },
             {
-              "id": "prepare",
+              "id": "running",
               "parent": "root",
-              "label": "准备巡检",
-              "do": "ros:ros_inspect_prepare",
-              "bindings": {
-                "do": {
-                  "inputs": {
-                    "stations": "plan"
-                  }
-                }
-              }
-            },
-            {
-              "id": "dock_a",
-              "parent": "root",
-              "label": "A 站导航停靠",
-              "do": "ros:ros_inspect_dock",
-              "bindings": {
-                "do": {
-                  "inputs": {
-                    "station": "station_a"
-                  }
-                }
-              }
-            },
-            {
-              "id": "inspect_a",
-              "parent": "root",
-              "label": "A 站取景收臂",
-              "do": "ros:ros_inspect_inspect",
-              "bindings": {
-                "do": {
-                  "inputs": {
-                    "station": "station_a"
-                  }
-                }
-              }
-            },
-            {
-              "id": "home",
-              "parent": "root",
-              "label": "返回起点",
-              "do": "ros:ros_inspect_home"
-            },
-            {
-              "id": "finish",
-              "parent": "root",
-              "label": "核对记录",
-              "do": "ros:ros_inspect_finish"
+              "label": "正常运行",
+              "do": "draft_inspection_single"
             },
             {
               "id": "done",
@@ -734,55 +689,19 @@
             {
               "id": "partial",
               "parent": "root",
-              "label": "返航后发现缺拍",
+              "label": "返航后缺拍",
               "outcome": "failure"
             },
             {
               "id": "failed",
               "parent": "root",
-              "label": "巡检中断",
+              "label": "巡检故障",
               "outcome": "failure"
             }
           ],
           "transitions": [
             {
-              "source": "prepare",
-              "target": "dock_a",
-              "event": "completed",
-              "guard": {}
-            },
-            {
-              "source": "dock_a",
-              "target": "inspect_a",
-              "event": "completed",
-              "guard": {}
-            },
-            {
-              "source": "inspect_a",
-              "target": "home",
-              "event": "completed",
-              "guard": {
-                "operator": "equals",
-                "key": "arm_stowed",
-                "value": true
-              }
-            },
-            {
-              "source": "inspect_a",
-              "target": "failed",
-              "event": "completed",
-              "guard": {
-                "operator": "otherwise"
-              }
-            },
-            {
-              "source": "home",
-              "target": "finish",
-              "event": "completed",
-              "guard": {}
-            },
-            {
-              "source": "finish",
+              "source": "running",
               "target": "done",
               "event": "completed",
               "guard": {
@@ -792,7 +711,7 @@
               }
             },
             {
-              "source": "finish",
+              "source": "running",
               "target": "partial",
               "event": "completed",
               "guard": {
@@ -800,85 +719,59 @@
               }
             },
             {
-              "source": "root",
+              "source": "running",
               "target": "failed",
               "event": "failed",
               "guard": {}
             }
           ],
           "variables": {
-            "plan": [
-              "group_a"
-            ],
             "run_id": null,
-            "arm_stowed": null,
-            "captured_count": 0,
-            "complete": null,
-            "message": null,
             "manifest": null,
-            "station_a": "group_a"
+            "message": null,
+            "captured_count": null,
+            "arm_stowed": null,
+            "complete": null
           },
           "variable_contracts": {
-            "plan": {
-              "type": "json"
-            },
             "run_id": {
-              "type": "string"
-            },
-            "arm_stowed": {
-              "type": "boolean"
-            },
-            "captured_count": {
-              "type": "integer",
-              "unit": "1"
-            },
-            "complete": {
-              "type": "boolean"
-            },
-            "message": {
               "type": "string"
             },
             "manifest": {
               "type": "string"
             },
-            "station_a": {
+            "message": {
               "type": "string"
+            },
+            "captured_count": {
+              "type": "integer",
+              "unit": "1"
+            },
+            "arm_stowed": {
+              "type": "boolean"
+            },
+            "complete": {
+              "type": "boolean"
             }
           }
         },
         "layout": {
           "positions": {
-            "prepare": [
-              64,
-              96
-            ],
-            "dock_a": [
-              430,
-              96
-            ],
-            "inspect_a": [
-              796,
-              96
-            ],
-            "failed": [
-              1162,
-              96
-            ],
-            "home": [
-              64,
-              330
-            ],
-            "finish": [
-              430,
-              330
+            "running": [
+              60,
+              270
             ],
             "done": [
-              796,
-              330
+              445,
+              60
             ],
             "partial": [
-              796,
-              564
+              445,
+              270
+            ],
+            "failed": [
+              445,
+              480
             ]
           },
           "runtime_view": {
@@ -900,25 +793,9 @@
               }
             ],
             "states": {
-              "prepare": {
-                "title": "准备巡检",
-                "description": "检查仿真时钟、定位与停稳，创建独立记录目录"
-              },
-              "dock_a": {
-                "title": "A 站导航停靠",
-                "description": "先导航到预靠点，再用激光定位校正车体位姿"
-              },
-              "inspect_a": {
-                "title": "A 站取景收臂",
-                "description": "按站点顺序拍摄三个视角，核对收臂后再离站"
-              },
-              "home": {
-                "title": "返回起点",
-                "description": "按计划结束取景，返回起点并确认停稳"
-              },
-              "finish": {
-                "title": "核对记录",
-                "description": "按本轮站点与视角逐张核验图像和位姿"
+              "running": {
+                "title": "正常运行",
+                "description": "在行为树中查看当前站点、动作和执行反馈"
               },
               "done": {
                 "title": "巡检完成",
@@ -983,7 +860,7 @@
       },
       {
         "id": "machine_inspection_double",
-        "revision": 1,
+        "revision": 2,
         "robot_system_id": "robot_inspection_mujoco",
         "name": "双站巡检 · A → B",
         "document": {
@@ -991,85 +868,14 @@
           "states": [
             {
               "id": "root",
-              "label": "巡检",
-              "initial": "prepare"
+              "initial": "running",
+              "label": "巡检状态"
             },
             {
-              "id": "prepare",
+              "id": "running",
               "parent": "root",
-              "label": "准备巡检",
-              "do": "ros:ros_inspect_prepare",
-              "bindings": {
-                "do": {
-                  "inputs": {
-                    "stations": "plan"
-                  }
-                }
-              }
-            },
-            {
-              "id": "dock_a",
-              "parent": "root",
-              "label": "A 站导航停靠",
-              "do": "ros:ros_inspect_dock",
-              "bindings": {
-                "do": {
-                  "inputs": {
-                    "station": "station_a"
-                  }
-                }
-              }
-            },
-            {
-              "id": "inspect_a",
-              "parent": "root",
-              "label": "A 站取景收臂",
-              "do": "ros:ros_inspect_inspect",
-              "bindings": {
-                "do": {
-                  "inputs": {
-                    "station": "station_a"
-                  }
-                }
-              }
-            },
-            {
-              "id": "dock_b",
-              "parent": "root",
-              "label": "B 站导航停靠",
-              "do": "ros:ros_inspect_dock",
-              "bindings": {
-                "do": {
-                  "inputs": {
-                    "station": "station_b"
-                  }
-                }
-              }
-            },
-            {
-              "id": "inspect_b",
-              "parent": "root",
-              "label": "B 站取景收臂",
-              "do": "ros:ros_inspect_inspect",
-              "bindings": {
-                "do": {
-                  "inputs": {
-                    "station": "station_b"
-                  }
-                }
-              }
-            },
-            {
-              "id": "home",
-              "parent": "root",
-              "label": "返回起点",
-              "do": "ros:ros_inspect_home"
-            },
-            {
-              "id": "finish",
-              "parent": "root",
-              "label": "核对记录",
-              "do": "ros:ros_inspect_finish"
+              "label": "正常运行",
+              "do": "draft_inspection_double"
             },
             {
               "id": "done",
@@ -1080,79 +886,19 @@
             {
               "id": "partial",
               "parent": "root",
-              "label": "返航后发现缺拍",
+              "label": "返航后缺拍",
               "outcome": "failure"
             },
             {
               "id": "failed",
               "parent": "root",
-              "label": "巡检中断",
+              "label": "巡检故障",
               "outcome": "failure"
             }
           ],
           "transitions": [
             {
-              "source": "prepare",
-              "target": "dock_a",
-              "event": "completed",
-              "guard": {}
-            },
-            {
-              "source": "dock_a",
-              "target": "inspect_a",
-              "event": "completed",
-              "guard": {}
-            },
-            {
-              "source": "inspect_a",
-              "target": "dock_b",
-              "event": "completed",
-              "guard": {
-                "operator": "equals",
-                "key": "arm_stowed",
-                "value": true
-              }
-            },
-            {
-              "source": "inspect_a",
-              "target": "failed",
-              "event": "completed",
-              "guard": {
-                "operator": "otherwise"
-              }
-            },
-            {
-              "source": "dock_b",
-              "target": "inspect_b",
-              "event": "completed",
-              "guard": {}
-            },
-            {
-              "source": "inspect_b",
-              "target": "home",
-              "event": "completed",
-              "guard": {
-                "operator": "equals",
-                "key": "arm_stowed",
-                "value": true
-              }
-            },
-            {
-              "source": "inspect_b",
-              "target": "failed",
-              "event": "completed",
-              "guard": {
-                "operator": "otherwise"
-              }
-            },
-            {
-              "source": "home",
-              "target": "finish",
-              "event": "completed",
-              "guard": {}
-            },
-            {
-              "source": "finish",
+              "source": "running",
               "target": "done",
               "event": "completed",
               "guard": {
@@ -1162,7 +908,7 @@
               }
             },
             {
-              "source": "finish",
+              "source": "running",
               "target": "partial",
               "event": "completed",
               "guard": {
@@ -1170,98 +916,59 @@
               }
             },
             {
-              "source": "root",
+              "source": "running",
               "target": "failed",
               "event": "failed",
               "guard": {}
             }
           ],
           "variables": {
-            "plan": [
-              "group_a",
-              "group_b"
-            ],
             "run_id": null,
-            "arm_stowed": null,
-            "captured_count": 0,
-            "complete": null,
-            "message": null,
             "manifest": null,
-            "station_a": "group_a",
-            "station_b": "group_b"
+            "message": null,
+            "captured_count": null,
+            "arm_stowed": null,
+            "complete": null
           },
           "variable_contracts": {
-            "plan": {
-              "type": "json"
-            },
             "run_id": {
-              "type": "string"
-            },
-            "arm_stowed": {
-              "type": "boolean"
-            },
-            "captured_count": {
-              "type": "integer",
-              "unit": "1"
-            },
-            "complete": {
-              "type": "boolean"
-            },
-            "message": {
               "type": "string"
             },
             "manifest": {
               "type": "string"
             },
-            "station_a": {
+            "message": {
               "type": "string"
             },
-            "station_b": {
-              "type": "string"
+            "captured_count": {
+              "type": "integer",
+              "unit": "1"
+            },
+            "arm_stowed": {
+              "type": "boolean"
+            },
+            "complete": {
+              "type": "boolean"
             }
           }
         },
         "layout": {
           "positions": {
-            "prepare": [
-              64,
-              96
-            ],
-            "dock_a": [
-              430,
-              96
-            ],
-            "inspect_a": [
-              796,
-              96
-            ],
-            "failed": [
-              1162,
-              96
-            ],
-            "dock_b": [
-              430,
-              330
-            ],
-            "inspect_b": [
-              796,
-              330
-            ],
-            "home": [
-              64,
-              564
-            ],
-            "finish": [
-              430,
-              564
+            "running": [
+              60,
+              270
             ],
             "done": [
-              796,
-              564
+              445,
+              60
             ],
             "partial": [
-              1162,
-              564
+              445,
+              270
+            ],
+            "failed": [
+              445,
+              480
             ]
           },
           "runtime_view": {
@@ -1283,33 +990,9 @@
               }
             ],
             "states": {
-              "prepare": {
-                "title": "准备巡检",
-                "description": "检查仿真时钟、定位与停稳，创建独立记录目录"
-              },
-              "dock_a": {
-                "title": "A 站导航停靠",
-                "description": "先导航到预靠点，再用激光定位校正车体位姿"
-              },
-              "inspect_a": {
-                "title": "A 站取景收臂",
-                "description": "按站点顺序拍摄三个视角，核对收臂后再离站"
-              },
-              "dock_b": {
-                "title": "B 站导航停靠",
-                "description": "先导航到预靠点，再用激光定位校正车体位姿"
-              },
-              "inspect_b": {
-                "title": "B 站取景收臂",
-                "description": "按站点顺序拍摄三个视角，核对收臂后再离站"
-              },
-              "home": {
-                "title": "返回起点",
-                "description": "按计划结束取景，返回起点并确认停稳"
-              },
-              "finish": {
-                "title": "核对记录",
-                "description": "按本轮站点与视角逐张核验图像和位姿"
+              "running": {
+                "title": "正常运行",
+                "description": "在行为树中查看当前站点、动作和执行反馈"
               },
               "done": {
                 "title": "巡检完成",
@@ -1371,6 +1054,783 @@
             }
           }
         }
+      }
+    ],
+    "tree_draft": [
+      {
+        "id": "draft_inspection_single",
+        "robot_system_id": "robot_inspection_mujoco",
+        "name": "单站巡检 · A",
+        "owner": null,
+        "revision": 1,
+        "layout_revision": 1,
+        "policy": "general",
+        "base_snapshot_id": "dc68a6d243de86249c241cc28e57a4571f6dad85a8e651dbcec2d9d9090027ca",
+        "document": {
+          "main_tree_id": "Main",
+          "trees": {
+            "Main": {
+              "tree_id": "Main",
+              "root_id": "mission",
+              "nodes": {
+                "mission": {
+                  "editor_id": "mission",
+                  "registration_id": "Sequence",
+                  "children": [
+                    "prepare",
+                    "station_a",
+                    "home",
+                    "finish"
+                  ],
+                  "ports": {},
+                  "attributes": {}
+                },
+                "prepare": {
+                  "editor_id": "prepare",
+                  "registration_id": "RosTask_ros_inspect_prepare",
+                  "children": [],
+                  "ports": {
+                    "stations": {
+                      "kind": "typed_literal",
+                      "value": [
+                        "group_a"
+                      ],
+                      "key": null,
+                      "type": {
+                        "type": "json"
+                      }
+                    },
+                    "out_run_id": {
+                      "kind": "blackboard_reference",
+                      "value": null,
+                      "key": "run_id",
+                      "type": {}
+                    }
+                  },
+                  "attributes": {}
+                },
+                "station_a": {
+                  "editor_id": "station_a",
+                  "registration_id": "SubTree",
+                  "children": [],
+                  "ports": {
+                    "run_id": {
+                      "kind": "blackboard_reference",
+                      "value": null,
+                      "key": "run_id",
+                      "type": {}
+                    },
+                    "station": {
+                      "kind": "typed_literal",
+                      "value": "group_a",
+                      "key": null,
+                      "type": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "attributes": {
+                    "ID": "Station"
+                  }
+                },
+                "home": {
+                  "editor_id": "home",
+                  "registration_id": "RosTask_ros_inspect_home",
+                  "children": [],
+                  "ports": {
+                    "run_id": {
+                      "kind": "blackboard_reference",
+                      "value": null,
+                      "key": "run_id",
+                      "type": {}
+                    }
+                  },
+                  "attributes": {}
+                },
+                "finish": {
+                  "editor_id": "finish",
+                  "registration_id": "RosTask_ros_inspect_finish",
+                  "children": [],
+                  "ports": {
+                    "run_id": {
+                      "kind": "blackboard_reference",
+                      "value": null,
+                      "key": "run_id",
+                      "type": {}
+                    },
+                    "out_manifest": {
+                      "kind": "blackboard_reference",
+                      "value": null,
+                      "key": "manifest",
+                      "type": {}
+                    },
+                    "out_message": {
+                      "kind": "blackboard_reference",
+                      "value": null,
+                      "key": "message",
+                      "type": {}
+                    },
+                    "out_captured_count": {
+                      "kind": "blackboard_reference",
+                      "value": null,
+                      "key": "captured_count",
+                      "type": {}
+                    },
+                    "out_arm_stowed": {
+                      "kind": "blackboard_reference",
+                      "value": null,
+                      "key": "arm_stowed",
+                      "type": {}
+                    },
+                    "out_complete": {
+                      "kind": "blackboard_reference",
+                      "value": null,
+                      "key": "complete",
+                      "type": {}
+                    }
+                  },
+                  "attributes": {}
+                }
+              },
+              "ports": {
+                "run_id": {
+                  "direction": "OUTPUT",
+                  "type": {
+                    "extensions": {},
+                    "type": "string",
+                    "unit": null,
+                    "minimum": null,
+                    "maximum": null,
+                    "choices": null,
+                    "frame_id": null,
+                    "clock_domain": null,
+                    "max_age_s": null,
+                    "frame_path": null,
+                    "stamp_path": null
+                  }
+                },
+                "manifest": {
+                  "direction": "OUTPUT",
+                  "type": {
+                    "extensions": {},
+                    "type": "string",
+                    "unit": null,
+                    "minimum": null,
+                    "maximum": null,
+                    "choices": null,
+                    "frame_id": null,
+                    "clock_domain": null,
+                    "max_age_s": null,
+                    "frame_path": null,
+                    "stamp_path": null
+                  }
+                },
+                "message": {
+                  "direction": "OUTPUT",
+                  "type": {
+                    "extensions": {},
+                    "type": "string",
+                    "unit": null,
+                    "minimum": null,
+                    "maximum": null,
+                    "choices": null,
+                    "frame_id": null,
+                    "clock_domain": null,
+                    "max_age_s": null,
+                    "frame_path": null,
+                    "stamp_path": null
+                  }
+                },
+                "captured_count": {
+                  "direction": "OUTPUT",
+                  "type": {
+                    "extensions": {},
+                    "type": "integer",
+                    "unit": "1",
+                    "minimum": null,
+                    "maximum": null,
+                    "choices": null,
+                    "frame_id": null,
+                    "clock_domain": null,
+                    "max_age_s": null,
+                    "frame_path": null,
+                    "stamp_path": null
+                  }
+                },
+                "arm_stowed": {
+                  "direction": "OUTPUT",
+                  "type": {
+                    "extensions": {},
+                    "type": "boolean",
+                    "unit": null,
+                    "minimum": null,
+                    "maximum": null,
+                    "choices": null,
+                    "frame_id": null,
+                    "clock_domain": null,
+                    "max_age_s": null,
+                    "frame_path": null,
+                    "stamp_path": null
+                  }
+                },
+                "complete": {
+                  "direction": "OUTPUT",
+                  "type": {
+                    "extensions": {},
+                    "type": "boolean",
+                    "unit": null,
+                    "minimum": null,
+                    "maximum": null,
+                    "choices": null,
+                    "frame_id": null,
+                    "clock_domain": null,
+                    "max_age_s": null,
+                    "frame_path": null,
+                    "stamp_path": null
+                  }
+                }
+              }
+            },
+            "Station": {
+              "tree_id": "Station",
+              "root_id": "visit",
+              "nodes": {
+                "visit": {
+                  "editor_id": "visit",
+                  "registration_id": "Sequence",
+                  "children": [
+                    "dock",
+                    "inspect",
+                    "check_stow"
+                  ],
+                  "ports": {},
+                  "attributes": {}
+                },
+                "dock": {
+                  "editor_id": "dock",
+                  "registration_id": "RosTask_ros_inspect_dock",
+                  "children": [],
+                  "ports": {
+                    "run_id": {
+                      "kind": "blackboard_reference",
+                      "value": null,
+                      "key": "run_id",
+                      "type": {}
+                    },
+                    "station": {
+                      "kind": "blackboard_reference",
+                      "value": null,
+                      "key": "station",
+                      "type": {}
+                    }
+                  },
+                  "attributes": {}
+                },
+                "inspect": {
+                  "editor_id": "inspect",
+                  "registration_id": "RosTask_ros_inspect_inspect",
+                  "children": [],
+                  "ports": {
+                    "run_id": {
+                      "kind": "blackboard_reference",
+                      "value": null,
+                      "key": "run_id",
+                      "type": {}
+                    },
+                    "station": {
+                      "kind": "blackboard_reference",
+                      "value": null,
+                      "key": "station",
+                      "type": {}
+                    },
+                    "out_arm_stowed": {
+                      "kind": "blackboard_reference",
+                      "value": null,
+                      "key": "stowed",
+                      "type": {}
+                    }
+                  },
+                  "attributes": {}
+                },
+                "check_stow": {
+                  "editor_id": "check_stow",
+                  "registration_id": "IsTrue",
+                  "children": [],
+                  "ports": {
+                    "value": {
+                      "kind": "blackboard_reference",
+                      "value": null,
+                      "key": "stowed",
+                      "type": {}
+                    }
+                  },
+                  "attributes": {}
+                }
+              },
+              "ports": {
+                "run_id": {
+                  "direction": "INPUT",
+                  "type": {
+                    "extensions": {},
+                    "type": "string",
+                    "unit": null,
+                    "minimum": null,
+                    "maximum": null,
+                    "choices": null,
+                    "frame_id": null,
+                    "clock_domain": null,
+                    "max_age_s": null,
+                    "frame_path": null,
+                    "stamp_path": null
+                  }
+                },
+                "station": {
+                  "direction": "INPUT",
+                  "type": {
+                    "extensions": {},
+                    "type": "string",
+                    "unit": null,
+                    "minimum": null,
+                    "maximum": null,
+                    "choices": null,
+                    "frame_id": null,
+                    "clock_domain": null,
+                    "max_age_s": null,
+                    "frame_path": null,
+                    "stamp_path": null
+                  }
+                }
+              }
+            }
+          },
+          "revision": 1,
+          "inputs": {},
+          "model_digest": "ee570219a3893220ba0acb0a57753cdd4cfb5a0eb3f4a90a908c596b9a001465",
+          "readonly": false,
+          "original_xml": null,
+          "unsupported": []
+        },
+        "layout": {
+          "revision": 1,
+          "positions": {},
+          "labels": {
+            "mission": "按计划巡检",
+            "prepare": "准备巡检",
+            "station_a": "巡检 A 站",
+            "home": "返回起点",
+            "finish": "核对归档",
+            "visit": "单站作业",
+            "dock": "导航与精准停靠",
+            "inspect": "拍照并收臂",
+            "check_stow": "确认收臂"
+          },
+          "collapsed": [],
+          "zoom": 1.0
+        },
+        "parameters": {},
+        "validation": null,
+        "published": null
+      },
+      {
+        "id": "draft_inspection_double",
+        "robot_system_id": "robot_inspection_mujoco",
+        "name": "双站巡检 · A → B",
+        "owner": null,
+        "revision": 1,
+        "layout_revision": 1,
+        "policy": "general",
+        "base_snapshot_id": "dc68a6d243de86249c241cc28e57a4571f6dad85a8e651dbcec2d9d9090027ca",
+        "document": {
+          "main_tree_id": "Main",
+          "trees": {
+            "Main": {
+              "tree_id": "Main",
+              "root_id": "mission",
+              "nodes": {
+                "mission": {
+                  "editor_id": "mission",
+                  "registration_id": "Sequence",
+                  "children": [
+                    "prepare",
+                    "station_a",
+                    "station_b",
+                    "home",
+                    "finish"
+                  ],
+                  "ports": {},
+                  "attributes": {}
+                },
+                "prepare": {
+                  "editor_id": "prepare",
+                  "registration_id": "RosTask_ros_inspect_prepare",
+                  "children": [],
+                  "ports": {
+                    "stations": {
+                      "kind": "typed_literal",
+                      "value": [
+                        "group_a",
+                        "group_b"
+                      ],
+                      "key": null,
+                      "type": {
+                        "type": "json"
+                      }
+                    },
+                    "out_run_id": {
+                      "kind": "blackboard_reference",
+                      "value": null,
+                      "key": "run_id",
+                      "type": {}
+                    }
+                  },
+                  "attributes": {}
+                },
+                "station_a": {
+                  "editor_id": "station_a",
+                  "registration_id": "SubTree",
+                  "children": [],
+                  "ports": {
+                    "run_id": {
+                      "kind": "blackboard_reference",
+                      "value": null,
+                      "key": "run_id",
+                      "type": {}
+                    },
+                    "station": {
+                      "kind": "typed_literal",
+                      "value": "group_a",
+                      "key": null,
+                      "type": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "attributes": {
+                    "ID": "Station"
+                  }
+                },
+                "station_b": {
+                  "editor_id": "station_b",
+                  "registration_id": "SubTree",
+                  "children": [],
+                  "ports": {
+                    "run_id": {
+                      "kind": "blackboard_reference",
+                      "value": null,
+                      "key": "run_id",
+                      "type": {}
+                    },
+                    "station": {
+                      "kind": "typed_literal",
+                      "value": "group_b",
+                      "key": null,
+                      "type": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "attributes": {
+                    "ID": "Station"
+                  }
+                },
+                "home": {
+                  "editor_id": "home",
+                  "registration_id": "RosTask_ros_inspect_home",
+                  "children": [],
+                  "ports": {
+                    "run_id": {
+                      "kind": "blackboard_reference",
+                      "value": null,
+                      "key": "run_id",
+                      "type": {}
+                    }
+                  },
+                  "attributes": {}
+                },
+                "finish": {
+                  "editor_id": "finish",
+                  "registration_id": "RosTask_ros_inspect_finish",
+                  "children": [],
+                  "ports": {
+                    "run_id": {
+                      "kind": "blackboard_reference",
+                      "value": null,
+                      "key": "run_id",
+                      "type": {}
+                    },
+                    "out_manifest": {
+                      "kind": "blackboard_reference",
+                      "value": null,
+                      "key": "manifest",
+                      "type": {}
+                    },
+                    "out_message": {
+                      "kind": "blackboard_reference",
+                      "value": null,
+                      "key": "message",
+                      "type": {}
+                    },
+                    "out_captured_count": {
+                      "kind": "blackboard_reference",
+                      "value": null,
+                      "key": "captured_count",
+                      "type": {}
+                    },
+                    "out_arm_stowed": {
+                      "kind": "blackboard_reference",
+                      "value": null,
+                      "key": "arm_stowed",
+                      "type": {}
+                    },
+                    "out_complete": {
+                      "kind": "blackboard_reference",
+                      "value": null,
+                      "key": "complete",
+                      "type": {}
+                    }
+                  },
+                  "attributes": {}
+                }
+              },
+              "ports": {
+                "run_id": {
+                  "direction": "OUTPUT",
+                  "type": {
+                    "extensions": {},
+                    "type": "string",
+                    "unit": null,
+                    "minimum": null,
+                    "maximum": null,
+                    "choices": null,
+                    "frame_id": null,
+                    "clock_domain": null,
+                    "max_age_s": null,
+                    "frame_path": null,
+                    "stamp_path": null
+                  }
+                },
+                "manifest": {
+                  "direction": "OUTPUT",
+                  "type": {
+                    "extensions": {},
+                    "type": "string",
+                    "unit": null,
+                    "minimum": null,
+                    "maximum": null,
+                    "choices": null,
+                    "frame_id": null,
+                    "clock_domain": null,
+                    "max_age_s": null,
+                    "frame_path": null,
+                    "stamp_path": null
+                  }
+                },
+                "message": {
+                  "direction": "OUTPUT",
+                  "type": {
+                    "extensions": {},
+                    "type": "string",
+                    "unit": null,
+                    "minimum": null,
+                    "maximum": null,
+                    "choices": null,
+                    "frame_id": null,
+                    "clock_domain": null,
+                    "max_age_s": null,
+                    "frame_path": null,
+                    "stamp_path": null
+                  }
+                },
+                "captured_count": {
+                  "direction": "OUTPUT",
+                  "type": {
+                    "extensions": {},
+                    "type": "integer",
+                    "unit": "1",
+                    "minimum": null,
+                    "maximum": null,
+                    "choices": null,
+                    "frame_id": null,
+                    "clock_domain": null,
+                    "max_age_s": null,
+                    "frame_path": null,
+                    "stamp_path": null
+                  }
+                },
+                "arm_stowed": {
+                  "direction": "OUTPUT",
+                  "type": {
+                    "extensions": {},
+                    "type": "boolean",
+                    "unit": null,
+                    "minimum": null,
+                    "maximum": null,
+                    "choices": null,
+                    "frame_id": null,
+                    "clock_domain": null,
+                    "max_age_s": null,
+                    "frame_path": null,
+                    "stamp_path": null
+                  }
+                },
+                "complete": {
+                  "direction": "OUTPUT",
+                  "type": {
+                    "extensions": {},
+                    "type": "boolean",
+                    "unit": null,
+                    "minimum": null,
+                    "maximum": null,
+                    "choices": null,
+                    "frame_id": null,
+                    "clock_domain": null,
+                    "max_age_s": null,
+                    "frame_path": null,
+                    "stamp_path": null
+                  }
+                }
+              }
+            },
+            "Station": {
+              "tree_id": "Station",
+              "root_id": "visit",
+              "nodes": {
+                "visit": {
+                  "editor_id": "visit",
+                  "registration_id": "Sequence",
+                  "children": [
+                    "dock",
+                    "inspect",
+                    "check_stow"
+                  ],
+                  "ports": {},
+                  "attributes": {}
+                },
+                "dock": {
+                  "editor_id": "dock",
+                  "registration_id": "RosTask_ros_inspect_dock",
+                  "children": [],
+                  "ports": {
+                    "run_id": {
+                      "kind": "blackboard_reference",
+                      "value": null,
+                      "key": "run_id",
+                      "type": {}
+                    },
+                    "station": {
+                      "kind": "blackboard_reference",
+                      "value": null,
+                      "key": "station",
+                      "type": {}
+                    }
+                  },
+                  "attributes": {}
+                },
+                "inspect": {
+                  "editor_id": "inspect",
+                  "registration_id": "RosTask_ros_inspect_inspect",
+                  "children": [],
+                  "ports": {
+                    "run_id": {
+                      "kind": "blackboard_reference",
+                      "value": null,
+                      "key": "run_id",
+                      "type": {}
+                    },
+                    "station": {
+                      "kind": "blackboard_reference",
+                      "value": null,
+                      "key": "station",
+                      "type": {}
+                    },
+                    "out_arm_stowed": {
+                      "kind": "blackboard_reference",
+                      "value": null,
+                      "key": "stowed",
+                      "type": {}
+                    }
+                  },
+                  "attributes": {}
+                },
+                "check_stow": {
+                  "editor_id": "check_stow",
+                  "registration_id": "IsTrue",
+                  "children": [],
+                  "ports": {
+                    "value": {
+                      "kind": "blackboard_reference",
+                      "value": null,
+                      "key": "stowed",
+                      "type": {}
+                    }
+                  },
+                  "attributes": {}
+                }
+              },
+              "ports": {
+                "run_id": {
+                  "direction": "INPUT",
+                  "type": {
+                    "extensions": {},
+                    "type": "string",
+                    "unit": null,
+                    "minimum": null,
+                    "maximum": null,
+                    "choices": null,
+                    "frame_id": null,
+                    "clock_domain": null,
+                    "max_age_s": null,
+                    "frame_path": null,
+                    "stamp_path": null
+                  }
+                },
+                "station": {
+                  "direction": "INPUT",
+                  "type": {
+                    "extensions": {},
+                    "type": "string",
+                    "unit": null,
+                    "minimum": null,
+                    "maximum": null,
+                    "choices": null,
+                    "frame_id": null,
+                    "clock_domain": null,
+                    "max_age_s": null,
+                    "frame_path": null,
+                    "stamp_path": null
+                  }
+                }
+              }
+            }
+          },
+          "revision": 1,
+          "inputs": {},
+          "model_digest": "ee570219a3893220ba0acb0a57753cdd4cfb5a0eb3f4a90a908c596b9a001465",
+          "readonly": false,
+          "original_xml": null,
+          "unsupported": []
+        },
+        "layout": {
+          "revision": 1,
+          "positions": {},
+          "labels": {
+            "mission": "按计划巡检",
+            "prepare": "准备巡检",
+            "station_a": "巡检 A 站",
+            "station_b": "巡检 B 站",
+            "home": "返回起点",
+            "finish": "核对归档",
+            "visit": "单站作业",
+            "dock": "导航与精准停靠",
+            "inspect": "拍照并收臂",
+            "check_stow": "确认收臂"
+          },
+          "collapsed": [],
+          "zoom": 1.0
+        },
+        "parameters": {},
+        "validation": null,
+        "published": null
       }
     ]
   }

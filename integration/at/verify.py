@@ -3,15 +3,18 @@
 import argparse
 import asyncio
 from base64 import b64decode
+from contextlib import asynccontextmanager, nullcontext
 import json
 import os
 from pathlib import Path
 import secrets
 import shutil
+import socket
 import tempfile
 import time
 
 import httpx
+import uvicorn
 import yaml
 
 import agro_runtime
@@ -70,12 +73,16 @@ class Verification:
         raise TimeoutError(command)
 
     async def offline(self):
-        for machine in MACHINES.values():
+        for route, machine in MACHINES.items():
+            draft = "draft_inspection_" + route
+            tree = await self.request(f"/trees/drafts/{draft}/validate", {})
+            check(tree["valid"], tree["diagnostics"])
             result = await self.request(f"/state-machines/{machine}/check", {})
-            check(result["valid"] and result["behaviors"] == 5, result)
+            check(result["valid"] and result["behaviors"] == 1, result)
             plan = await self.request("/deployment/readiness", {"kind": "flow", "reference": machine})
-            check(plan["offline_ready"] and len(plan["modules"]) == 1, plan["design_issues"])
-            print(machine, "离线检查通过", flush=True)
+            check(plan["offline_ready"] and len(plan["modules"]) == 1 and len(plan["tasks"]) == 5,
+                  plan["design_issues"])
+            print(machine, draft, "离线检查通过", flush=True)
 
     async def execute(self, scenario):
         double = scenario == "double"
@@ -84,22 +91,25 @@ class Verification:
         await self.request(f"/state-machines/{machine}/start", {"mode": "ros_only", "confirm_safety": True})
         previous = None
         injected = False
-        deadline = time.monotonic() + 720
+        deadline = time.monotonic() + (1080 if double else 700)
         while time.monotonic() < deadline:
             state = (await self.request("/state-machines/status"))["session"]
-            if state["active"] != previous:
-                previous = state["active"]
+            operations = state["operations"]
+            current = operations[-1] if operations else {}
+            node = current.get("node_id") if current.get("state") == "RUNNING" else None
+            if node and node != previous:
+                previous = node
                 print(scenario, previous, flush=True)
             if state["status"] in {"SUCCEEDED", "FAILED", "UNKNOWN", "STOPPED", "CANCELED"}:
                 break
-            if scenario == "missing" and previous == "home" and not injected:
+            if scenario == "missing" and node == "instance_home" and not injected:
                 # Only hide an image created in this disposable run
-                run = self.records / state["variables"]["run_id"]
+                run = self.records / current["input"]["run_id"]
                 check(run.resolve().parent == self.records.resolve(), run)
                 image = next((run / "group_a").glob("*_front.png"))
                 image.rename(image.with_suffix(".hidden"))
                 injected = True
-            if scenario == "cancel" and previous == "inspect_a" and not injected:
+            if scenario == "cancel" and node == "instance_station_a_inspect" and not injected:
                 await asyncio.sleep(1.5)
                 await self.request("/state-machines/stop", {})
                 injected = True
@@ -113,16 +123,30 @@ class Verification:
         ops = result["operations"]
         check(ops and all(op["stop_state"] == "CONFIRMED" for op in ops),
               [(op["state"], op["stop_state"], op["error"]) for op in ops])
-        run_id = result["variables"]["run_id"]
-        check(run_id and run_id not in self.seen, run_id)
+        # On cancellation the root tree has no successful outputs, use the prepare receipt
+        run_id = ops[0]["result"]["extensions"]["response"]["run_id"]
+        check(run_id and run_id not in self.seen and (self.records / run_id).resolve().parent == self.records.resolve(), run_id)
         self.seen.add(run_id)
         check(all(op["result"]["extensions"]["response"]["run_id"] == run_id for op in ops), run_id)
-        steps = [item["state_id"] for item in result["behaviors"]]
-        expected = ["prepare", "dock_a", "inspect_a"]
+        check(len(result["behaviors"]) == 1, result["behaviors"])
+        behavior = result["behaviors"][0]
+        check(behavior["state_id"] == "running" and behavior["phase"] == "do", behavior)
+        task_id = behavior["task_run_id"]
+        tree = await self.request("/tasks/" + task_id)
+        check(tree["stop_confirmed"] and tree["control_group"] == state["id"], tree.get("error"))
+        check(all(op["task_run_id"] == task_id for op in ops), task_id)
+        expected = ["instance_prepare", "instance_station_a_dock", "instance_station_a_inspect"]
         if double:
-            expected += ["dock_b", "inspect_b"]
+            expected += ["instance_station_b_dock", "instance_station_b_inspect"]
         if scenario != "cancel":
-            expected += ["home", "finish"]
+            expected += ["instance_home", "instance_finish"]
+            check(tree["state"] == "SUCCEEDED" and result["variables"]["run_id"] == run_id, tree["state"])
+            checked = [e["path"] for e in tree["node_events"]
+                       if e["state"] == "SUCCESS" and e["editor_id"] == "check_stow"]
+            check(checked == ["station_a/check_stow"] + (["station_b/check_stow"] if double else []), checked)
+        else:
+            check(tree["state"] == "CANCELED" and result["variables"]["run_id"] is None, tree["state"])
+        steps = [op["node_id"] for op in ops]
         check(steps == expected, (steps, result["error"]))
         manifest = yaml.safe_load((self.records / run_id / "manifest.yaml").read_text())
         check(manifest["run_id"] == run_id and manifest["stopped"] and manifest["arm_stowed"], manifest)
@@ -152,25 +176,50 @@ class Verification:
         print(scenario, state["status"], run_id, len(images), "张可预览", flush=True)
 
 
+@asynccontextmanager
+async def serve_engine(app, listener):
+    # Only the C++ behavior tree worker needs a real HTTP endpoint
+    if listener is None:
+        yield
+        return
+    server = uvicorn.Server(uvicorn.Config(app, lifespan="off", access_log=False, log_level="warning"))
+    worker = asyncio.create_task(server.serve(sockets=[listener]))
+    try:
+        while not server.started:
+            if worker.done():
+                await worker
+                raise RuntimeError("本机行为树服务未启动")
+            await asyncio.sleep(0.02)
+        yield
+    finally:
+        server.should_exit = True
+        await worker
+
+
 async def verify(root, scenarios):
     profile = sandbox(root)
     token = secrets.token_hex()
     install = Path(os.getenv("AGRO_INSTALL_DIR", STUDIO / ".install"))
-    app = create_app(Runtime(STUDIO / "config/system.yaml", root / "state"),
-                     session_secret=token, robot_profile=profile,
-                     task_engine=install / "task-engine/agro-bt")
-    async with app.router.lifespan_context(app), httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://studio",
-        headers={"Authorization": "Bearer " + token},
-    ) as client:
-        test = Verification(client, profile)
-        await test.offline()
-        if scenarios:
-            try:
-                for scenario in scenarios:
-                    await test.execute(scenario)
-            finally:
-                await test.job("stop")
+    with socket.socket() if scenarios else nullcontext() as listener:
+        endpoint = None
+        if listener is not None:
+            listener.bind(("127.0.0.1", 0))
+            endpoint = f"http://127.0.0.1:{listener.getsockname()[1]}"
+        app = create_app(Runtime(STUDIO / "config/system.yaml", root / "state"),
+                         session_secret=token, robot_profile=profile, endpoint=endpoint,
+                         task_engine=install / "task-engine/agro-bt")
+        async with app.router.lifespan_context(app), serve_engine(app, listener), httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://studio",
+            headers={"Authorization": "Bearer " + token},
+        ) as client:
+            test = Verification(client, profile)
+            await test.offline()
+            if scenarios:
+                try:
+                    for scenario in scenarios:
+                        await test.execute(scenario)
+                finally:
+                    await test.job("stop")
 
 
 if __name__ == "__main__":
