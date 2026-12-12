@@ -5,7 +5,7 @@ from pathlib import Path
 
 from launch import LaunchDescription
 from launch.actions import (
-    DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction, RegisterEventHandler,
+    DeclareLaunchArgument, GroupAction, IncludeLaunchDescription, OpaqueFunction, RegisterEventHandler,
 )
 from launch.event_handlers import OnShutdown
 from launch.launch_description_sources import PythonLaunchDescriptionSource
@@ -47,6 +47,7 @@ def generate_launch_description():
             PathJoinSubstitution([sim_share, "launch", "inspection_nav.launch.py"])),
         launch_arguments={
             "params_file": params,
+            "nav_autostart": "false",
             "use_rviz": LaunchConfiguration("use_rviz"),
             "viewer": LaunchConfiguration("viewer"),
             "contact_demo": LaunchConfiguration("contact_demo"),
@@ -61,6 +62,7 @@ def generate_launch_description():
         parameters=[{
             "use_sim_time": True,
             "at_mode": LaunchConfiguration("at_mode"),
+            "activate_navigation": True,
             "autostart": LaunchConfiguration("autostart"),
             "exit_after_run": LaunchConfiguration("exit_after_run"),
             "continue_on_failure": LaunchConfiguration("continue_on_failure"),
@@ -115,7 +117,7 @@ def generate_launch_description():
             default_value=str(Path.cwd() / "inspection_records"),
             description="按站点归档的图像、元数据和 manifest 目录"),
         OpaqueFunction(function=claim_domain),
-        navigation,
+        GroupAction(actions=[navigation]),
         inspector,
         mission,
     ])

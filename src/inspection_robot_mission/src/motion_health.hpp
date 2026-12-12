@@ -8,6 +8,7 @@
 
 #include "action_msgs/msg/goal_status_array.hpp"
 #include "nav_msgs/msg/odometry.hpp"
+#include "nav2_msgs/srv/manage_lifecycle_nodes.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/joint_state.hpp"
 #include "std_msgs/msg/float32.hpp"
@@ -19,6 +20,7 @@ class MotionHealth
 {
   using Clock = std::chrono::steady_clock;
   using Trigger = std_srvs::srv::Trigger;
+  using Manage = nav2_msgs::srv::ManageLifecycleNodes;
   using Odom = nav_msgs::msg::Odometry;
   using Joints = sensor_msgs::msg::JointState;
   using Fitness = std_msgs::msg::Float32;
@@ -52,7 +54,7 @@ class MotionHealth
   };
 
 public:
-  explicit MotionHealth(rclcpp::Node & node, const std::vector<double> & home)
+  MotionHealth(rclcpp::Node & node, const std::vector<double> & home, bool activate)
   : node_(node)
   {
     odom_ = node.create_subscription<Odom>("/odom", 10, [this](Odom::SharedPtr msg) {
@@ -88,9 +90,26 @@ public:
             });
         }));
     }
+    if (activate) {
+      startup_ = node.create_client<Manage>("/lifecycle_manager_navigation/manage_nodes");
+    }
     nav_ = node.create_client<Trigger>("/lifecycle_manager_navigation/is_active");
     poll_ = node.create_wall_timer(std::chrono::milliseconds(500), [this]() {
         if (!nav_->service_is_ready()) {return;}
+        // Wait for discovery and live localization before requesting transitions
+        // No fixed launch delay and no automatic reset of a running Nav2 stack
+        if (startup_ && !startup_sent_) {
+          if (!startup_->service_is_ready() || !localized() || !base_stopped()) {return;}
+          auto req = std::make_shared<Manage::Request>();
+          req->command = Manage::Request::STARTUP;
+          startup_sent_ = true;
+          startup_->async_send_request(req, [this](rclcpp::Client<Manage>::SharedFuture response) {
+              if (!response.get()->success) {
+                RCLCPP_ERROR(node_.get_logger(), "Nav2 启动失败，请检查生命周期节点日志");
+              }
+            });
+          return;
+        }
         nav_->prune_pending_requests();
         nav_->async_send_request(std::make_shared<Trigger::Request>(),
           [this](rclcpp::Client<Trigger>::SharedFuture response) {
@@ -132,6 +151,8 @@ private:
   rclcpp::Subscription<Joints>::SharedPtr joints_;
   rclcpp::Subscription<Fitness>::SharedPtr fitness_;
   std::vector<rclcpp::Subscription<Status>::SharedPtr> status_;
+  bool startup_sent_ = false;
+  rclcpp::Client<Manage>::SharedPtr startup_;
   rclcpp::Client<Trigger>::SharedPtr nav_;
   rclcpp::TimerBase::SharedPtr poll_;
 };

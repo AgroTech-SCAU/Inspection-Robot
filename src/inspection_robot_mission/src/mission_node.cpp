@@ -409,6 +409,7 @@ public:
   : Node("inspection_mission")
   {
     declare_parameter("at_mode", false);
+    declare_parameter("activate_navigation", false);
     declare_parameter("autostart", false);
     declare_parameter("exit_after_run", false);
     declare_parameter("continue_on_failure", true);
@@ -453,7 +454,8 @@ public:
     factory_.registerNodeType<SetArmPoseAction>("SetArmPose");
     factory_.registerNodeType<SetArmPoseAction>("RetractArm");
 
-    health_ = std::make_unique<MotionHealth>(*this, stow_pose);
+    health_ = std::make_unique<MotionHealth>(
+      *this, stow_pose, get_parameter("activate_navigation").as_bool());
     arm_check_ = create_client<inspection_interfaces::srv::SetArmPose>("/arm/set_pose");
     at_mode_ = get_parameter("at_mode").as_bool();
     if (at_mode_) {
